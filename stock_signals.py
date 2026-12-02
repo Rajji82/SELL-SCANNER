@@ -1,4 +1,4 @@
-"""Closed NSE intraday candles, exact EMA20, and ATR-based Stop-Loss for Excel."""
+"""Closed NSE intraday candles, exact EMA20, Volume Filter, and ATR Stop-Loss."""
 
 import datetime as dt
 import math
@@ -8,11 +8,12 @@ EMA_PERIOD = 20
 ALPHA = 2 / (EMA_PERIOD + 1)
 ATR_PERIOD = 14
 ATR_MULTIPLIER = 1.5
+VOL_MULTIPLIER = 1.2
 MIN_BARS = 100
 
 
 def closed_bars(candles, now, interval):
-    """Store closed OHLC bars: (start, high, low, close)."""
+    """Store closed OHLCV bars: (start, high, low, close, volume)."""
     by_start = {}
     for candle in candles:
         try:
@@ -21,27 +22,29 @@ def closed_bars(candles, now, interval):
             high = float(candle[2])
             low = float(candle[3])
             close = float(candle[4])
+            volume = float(candle[5]) if len(candle) > 5 and candle[5] is not None else 0.0
         except (IndexError, TypeError, ValueError):
             continue
 
         if (start + interval <= now
-                and all(math.isfinite(x) and x > 0 for x in (high, low, close))):
-            by_start[start] = (high, low, close)
+                and all(math.isfinite(x) and x > 0 for x in (high, low, close))
+                and math.isfinite(volume) and volume >= 0):
+            by_start[start] = (high, low, close, volume)
 
     return sorted(by_start.items())
 
 
 def calculate_ema_and_atr(bars):
     """TradingView-accurate SMA-seeded EMA20 and Wilder's ATR14."""
-    ema = sum(ohlc[2] for _, ohlc in bars[:EMA_PERIOD]) / EMA_PERIOD
+    ema = sum(ohlcv[2] for _, ohlcv in bars[:EMA_PERIOD]) / EMA_PERIOD
     prev_ema = ema
-    for _, (_, _, close) in bars[EMA_PERIOD:]:
+    for _, (_, _, close, _) in bars[EMA_PERIOD:]:
         prev_ema = ema
         ema += ALPHA * (close - ema)
 
     true_ranges = []
     for i in range(1, len(bars)):
-        high, low, _ = bars[i][1]
+        high, low, _, _ = bars[i][1]
         prev_close = bars[i - 1][1][2]
         tr = max(
             high - low,
@@ -66,17 +69,21 @@ def crossover(previous_close, previous_ema, close, ema):
 
 
 def signal_from_candles(candles, now, minutes=5):
-    """Return EMA20 crossover signal with ATR trailing SL and 1:2 target."""
+    """Return EMA20 crossover signal with Volume filter and ATR trailing SL."""
     interval = dt.timedelta(minutes=minutes)
     bars = closed_bars(candles, now, interval)
     if len(bars) < MIN_BARS:
         return {"signal": "NEED DATA", "status": "Insufficient closed candles"}
 
-    previous_start, (_, _, previous_close) = bars[-2]
-    start, (high, low, close) = bars[-1]
+    previous_start, (_, _, previous_close, _) = bars[-2]
+    start, (high, low, close, current_vol) = bars[-1]
     ended = start + interval
 
     prev_ema, current_ema, atr = calculate_ema_and_atr(bars)
+
+    past_vols = [ohlcv[3] for _, ohlcv in bars[-21:-1]]
+    avg_vol = sum(past_vols) / len(past_vols) if past_vols else 0
+    vol_ratio = round(current_vol / avg_vol, 2) if avg_vol > 0 else 0
 
     signal = "WAIT"
     status = "OK"
@@ -85,7 +92,13 @@ def signal_from_candles(candles, now, minutes=5):
     elif start - previous_start != interval:
         signal, status = "NEED DATA", "Previous consecutive candle missing"
     else:
-        signal = crossover(previous_close, prev_ema, close, current_ema)
+        raw_signal = crossover(previous_close, prev_ema, close, current_ema)
+        if raw_signal != "WAIT":
+            if avg_vol > 0 and current_vol < (avg_vol * VOL_MULTIPLIER):
+                signal = "WAIT"
+                status = f"Low Volume ({vol_ratio}x)"
+            else:
+                signal = raw_signal
 
     sl_distance = atr * ATR_MULTIPLIER
     if signal == "BUY":
@@ -105,6 +118,7 @@ def signal_from_candles(candles, now, minutes=5):
         "close": close,
         "ema20": round(current_ema, 2),
         "atr14": round(atr, 2),
+        "vol_ratio": vol_ratio,
         "signal": signal,
         "trailing_sl": trailing_sl,
         "target_2r": target_2r,
@@ -120,18 +134,18 @@ def daily_signal_history(candles, now, report_days):
         return None
 
     first_date = now.date() - dt.timedelta(days=report_days - 1)
-    ema = sum(ohlc[2] for _, ohlc in bars[:EMA_PERIOD]) / EMA_PERIOD
-    previous_start, (_, _, previous_close) = bars[EMA_PERIOD - 1]
+    ema = sum(ohlcv[2] for _, ohlcv in bars[:EMA_PERIOD]) / EMA_PERIOD
+    previous_start, (_, _, previous_close, _) = bars[EMA_PERIOD - 1]
     results = []
 
-    for index, (start, (_, _, close)) in enumerate(bars[EMA_PERIOD:], start=EMA_PERIOD):
+    for index, (start, (_, _, close, _)) in enumerate(bars[EMA_PERIOD:], start=EMA_PERIOD):
         next_ema = ema + ALPHA * (close - ema)
         if (index >= MIN_BARS - 1 and start.date() >= first_date
                 and start - previous_start == interval):
             signal = crossover(previous_close, ema, close, next_ema)
             if signal != "WAIT":
-                next_start, next_ohlc = bars[index + 1] if index + 1 < len(bars) else (None, None)
-                next_close = next_ohlc[2] if next_ohlc else None
+                next_start, next_ohlcv = bars[index + 1] if index + 1 < len(bars) else (None, None)
+                next_close = next_ohlcv[2] if next_ohlcv else None
                 outcome = "PENDING"
                 if next_start == start + interval and next_start.date() == start.date():
                     hit = next_close > close if signal == "BUY" else next_close < close
