@@ -68,10 +68,10 @@ header {
 .kpi-val { font-size: 20px; font-weight: 800; font-family: var(--font-mono); display: flex; align-items: baseline; gap: 6px; }
 
 /* Tabs */
-.tab-bar { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin-bottom: 20px; }
+.tab-bar { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin-bottom: 20px; overflow-x: auto; }
 .tab-btn {
   background: transparent; border: none; color: var(--mute); font-family: var(--font-sans);
-  padding: 10px 18px; font-size: 13px; font-weight: 600; cursor: pointer; position: relative;
+  padding: 10px 18px; font-size: 13px; font-weight: 600; cursor: pointer; position: relative; white-space: nowrap;
 }
 .tab-btn:hover { color: var(--ink); }
 .tab-btn.active { color: var(--ink); }
@@ -137,6 +137,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
 .tag { font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 6px; text-transform: uppercase; }
 .tag-hot { background: var(--danger-bg); color: var(--danger); border: 1px solid rgba(246,70,93,0.3); }
 .tag-safe { background: var(--ok-bg); color: var(--ok); border: 1px solid rgba(14,203,129,0.3); }
+.tag-warn { background: var(--warn-bg); color: var(--warn); border: 1px solid rgba(245,166,35,0.3); }
 .tag-blue { background: rgba(56, 97, 251, 0.15); color: #7997fc; border: 1px solid rgba(56,97,251,0.3); }
 
 .pop-bar { height: 4px; background: var(--card); border-radius: 2px; overflow: hidden; }
@@ -155,6 +156,31 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
 }
 .news-ticker b { color: var(--ink); }
 .tv-frame-wrap { height: 360px; border-radius: 8px; overflow: hidden; margin-top: 10px; display: none; border: 1px solid var(--border); }
+
+/* NIFTY Top 20 Trend Table */
+.trend-table-wrap {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  overflow-x: auto;
+}
+.trend-table {
+  width: 100%; border-collapse: collapse; text-align: left; font-size: 13px;
+}
+.trend-table th {
+  background: var(--card); color: var(--mute); font-size: 11px; text-transform: uppercase;
+  letter-spacing: 0.6px; padding: 12px 16px; border-bottom: 1px solid var(--border);
+}
+.trend-table td {
+  padding: 12px 16px; border-bottom: 1px solid var(--border); font-family: var(--font-mono);
+}
+.trend-table tr:last-child td { border-bottom: none; }
+.trend-table tr:hover { background: rgba(255, 255, 255, 0.02); }
+.breadth-bar {
+  display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px;
+}
+.breadth-pill {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  padding: 10px 16px; font-size: 12.5px; font-weight: 700; display: flex; align-items: center; gap: 8px;
+}
 
 /* SEBI Modal */
 .modal-overlay {
@@ -297,6 +323,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
   <!-- Tabs Navigation -->
   <div class="tab-bar">
     <button class="tab-btn active" id="tab_scan" onclick="switchTab('scanner')">Live Opportunities</button>
+    <button class="tab-btn" id="tab_top20" onclick="switchTab('top20')">📊 NIFTY Top 20 Trend</button>
     <button class="tab-btn" id="tab_bt" onclick="switchTab('backtest')">Historical Backtester</button>
   </div>
 
@@ -314,7 +341,43 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     <div id="out" class="cards-grid"></div>
   </div>
 
-  <!-- TAB 2: BACKTEST -->
+  <!-- TAB 2: NIFTY TOP 20 TREND TRACKER -->
+  <div id="view_top20" style="display:none;">
+    <div class="toolbar" style="justify-content:space-between;align-items:center;">
+      <div>
+        <h3 style="font-size:15px;font-weight:700;">📊 NIFTY 50 Heavyweight Top 20 Trend</h3>
+        <p style="font-size:12px;color:var(--mute);">Live LTP vs Daily EMA-20 Trend Status <span id="top20_time" style="color:var(--accent);font-family:var(--font-mono);margin-left:6px;"></span></p>
+      </div>
+      <button class="btn" id="btn_top20" onclick="loadNiftyTop20()">🔄 Refresh Top 20</button>
+    </div>
+
+    <div id="top20_breadth" class="breadth-bar"></div>
+
+    <div class="trend-table-wrap">
+      <table class="trend-table">
+        <thead>
+          <tr>
+            <th>Stock</th>
+            <th>Live LTP (₹)</th>
+            <th>Today Change</th>
+            <th>Daily EMA-20</th>
+            <th>Market Trend</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="top20_body">
+          <tr>
+            <td colspan="6" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">
+              "Refresh Top 20" बटन दबाएं या ऊपर टैब पर क्लिक करें...
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div id="top20_chart_box" class="tv-frame-wrap" style="margin-top:16px;"></div>
+  </div>
+
+  <!-- TAB 3: BACKTEST -->
   <div id="view_backtest" style="display:none;">
     <div class="bot-dock" style="background:var(--panel);">
       <h3 style="margin-bottom:12px;font-size:15px;font-weight:700;">Historical Option P&L Simulation</h3>
@@ -381,15 +444,106 @@ function acceptTerms() {
 
 function switchTab(t) {
   $('tab_scan').classList.toggle('active', t === 'scanner');
+  $('tab_top20').classList.toggle('active', t === 'top20');
   $('tab_bt').classList.toggle('active', t === 'backtest');
   $('view_scanner').style.display = t === 'scanner' ? 'block' : 'none';
+  $('view_top20').style.display = t === 'top20' ? 'block' : 'none';
   $('view_backtest').style.display = t === 'backtest' ? 'block' : 'none';
+  if (t === 'top20') loadNiftyTop20();
 }
 
 setInterval(() => {
   const d = new Date();
   $('market_clock').textContent = d.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false }) + " IST";
 }, 1000);
+
+// NIFTY Top 20 Trend Tracker Logic
+async function loadNiftyTop20() {
+  const btn = $('btn_top20');
+  const tbody = $('top20_body');
+  btn.disabled = true;
+  btn.textContent = "⏳ Loading 20 Stocks...";
+  tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">लाइव डेटा और EMA-20 लोड हो रहा है (पहली बार 8-10 सेकंड लग सकते हैं)...</td></tr>';
+
+  try {
+    const r = await fetch("/api/nifty-top20", { headers: { "x-key": key } });
+    if (r.status === 401) {
+      key = prompt("App Password:") || "";
+      localStorage.setItem("key", key);
+      btn.disabled = false;
+      btn.textContent = "🔄 Refresh Top 20";
+      return loadNiftyTop20();
+    }
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "Failed to fetch");
+
+    $('top20_time').textContent = d.updated_ist ? `(Updated: ${d.updated_ist} IST)` : "";
+
+    let upCount = 0, downCount = 0, sideCount = 0;
+    let rowsHtml = '';
+
+    for (const s of (d.stocks || [])) {
+      let badge = '';
+      if (s.trend === "UPTREND") {
+        upCount++;
+        badge = '<span class="tag tag-safe">🟢 UPTREND</span>';
+      } else if (s.trend === "DOWNTREND") {
+        downCount++;
+        badge = '<span class="tag tag-hot">🔴 DOWNTREND</span>';
+      } else {
+        sideCount++;
+        badge = '<span class="tag tag-warn">🟡 SIDEWAYS</span>';
+      }
+
+      const chgColor = s.change_pct >= 0 ? "var(--ok)" : "var(--danger)";
+      const chgSign = s.change_pct > 0 ? "+" : "";
+
+      rowsHtml += `
+        <tr>
+          <td style="font-weight:700;color:var(--ink);">${esc(s.symbol)}</td>
+          <td>₹${s.ltp.toFixed(2)}</td>
+          <td style="color:${chgColor};font-weight:700;">${chgSign}${s.change_pct.toFixed(2)}%</td>
+          <td style="color:var(--mute);">₹${s.ema20.toFixed(2)}</td>
+          <td>${badge}</td>
+          <td>
+            <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="openTop20Chart('${esc(s.symbol)}')">📊 Chart</button>
+          </td>
+        </tr>`;
+    }
+
+    $('top20_breadth').innerHTML = `
+      <div class="breadth-pill" style="border-color:rgba(14,203,129,0.4);color:var(--ok);">🟢 Uptrend: ${upCount} / 20</div>
+      <div class="breadth-pill" style="border-color:rgba(246,70,93,0.4);color:var(--danger);">🔴 Downtrend: ${downCount} / 20</div>
+      <div class="breadth-pill" style="border-color:rgba(245,166,35,0.4);color:var(--warn);">🟡 Sideways: ${sideCount} / 20</div>
+    `;
+
+    tbody.innerHTML = rowsHtml || '<tr><td colspan="6" style="text-align:center;padding:20px;">No stock data returned.</td></tr>';
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
+  }
+
+  btn.disabled = false;
+  btn.textContent = "🔄 Refresh Top 20";
+}
+
+function openTop20Chart(symbol) {
+  const wrap = $('top20_chart_box');
+  wrap.style.display = "block";
+  wrap.innerHTML = "";
+  new TradingView.widget({
+    "autosize": true,
+    "symbol": "NSE:" + symbol,
+    "interval": "15",
+    "timezone": "Asia/Kolkata",
+    "theme": "dark",
+    "style": "1",
+    "locale": "in",
+    "enable_publishing": false,
+    "hide_top_toolbar": false,
+    "container_id": "top20_chart_box"
+  });
+  wrap.scrollIntoView({ behavior: "smooth" });
+}
 
 let cardCounter = 0;
 function card(p, sym) {
