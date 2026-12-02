@@ -1,4 +1,4 @@
-"""Option-selling scanner (Angel One SmartAPI) with Paper Trading, Time Exit, Trailing SL, Spreads, News & Telegram Alerts."""
+"""Option-selling scanner (Angel One SmartAPI) with Paper Trading, Time Exit, Trailing SL, Spreads, News, Telegram Alerts & NIFTY Top 20 Tracker."""
 import os, time, threading, math, json, datetime as dt, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 import requests, pyotp
@@ -26,6 +26,13 @@ EVENTS = {}
 
 MASTER_URL = "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json"
 INDEX_TOKENS = {"NIFTY": "99926000", "BANKNIFTY": "99926009"}
+
+NIFTY_TOP_20 = [
+    "RELIANCE", "TCS", "HDFCBANK", "ICICIBANK", "BHARTIARTL",
+    "SBIN", "INFY", "LICI", "ITC", "HINDUNILVR",
+    "LT", "BAJFINANCE", "HCLTECH", "MARUTI", "SUNPHARMA",
+    "ADANIENT", "KOTAKBANK", "TITAN", "ONGC", "AXISBANK"
+]
 
 _lock = threading.Lock()
 _api = None
@@ -88,7 +95,7 @@ def send_telegram_alert(symbol, interval, data):
 
 
 def log_bot(msg):
-    ts = dt.datetime.now().strftime("%H:%M:%S")
+    ts = dt.datetime.now(IST).strftime("%H:%M:%S")
     with _bot_lock:
         _bot_state["logs"].insert(0, f"[{ts}] {msg}")
         _bot_state["logs"] = _bot_state["logs"][:25]
@@ -191,6 +198,7 @@ def get_technical_and_vol_stats(a, rows, sym):
             "exchange": seg, "symboltoken": tok, "interval": "ONE_DAY",
             "fromdate": from_d, "todate": to_d
         })
+        time.sleep(0.35)
         candles = res.get("data") or []
         if len(candles) >= 30:
             closes = [float(c[4]) for c in candles]
@@ -464,6 +472,68 @@ app = FastAPI()
 @app.get("/health")
 def health():
     return {"status": "ok", "time": dt.datetime.now(IST).isoformat(timespec="seconds")}
+
+
+@app.get("/api/nifty-top20")
+def nifty_top20_tracker(x_key: str = Header(default="")):
+    if APP_TOKEN and x_key != APP_TOKEN:
+        raise HTTPException(401, "galat password")
+
+    try:
+        with _scan_lock:
+            a, rows = api(), master()
+            token_map = {}
+            for sym in NIFTY_TOP_20:
+                try:
+                    tok, _ = get_token_for_symbol(rows, sym)
+                    token_map[tok] = sym
+                except ValueError:
+                    continue
+
+            # एक ही बल्क कॉल में सभी 20 स्टॉक्स का लाइव LTP और Net Change लें
+            mkt = a.getMarketData("FULL", {"NSE": list(token_map.keys())})
+            fetched = (mkt.get("data") or {}).get("fetched", [])
+
+            results = []
+            for item in fetched:
+                tok = item.get("symbolToken")
+                sym = token_map.get(tok)
+                if not sym:
+                    continue
+
+                ltp = float(item.get("ltp") or 0)
+                close_prev = float(item.get("close") or ltp)
+                change_pct = round(((ltp - close_prev) / close_prev) * 100, 2) if close_prev > 0 else 0.0
+
+                # कैश्ड Daily EMA-20 निकालें
+                stats = get_technical_and_vol_stats(a, rows, sym)
+                ema20 = stats.get("ema20", 0.0)
+
+                if ema20 > 0:
+                    if ltp > ema20 and change_pct >= 0:
+                        trend = "UPTREND"
+                    elif ltp < ema20 and change_pct <= 0:
+                        trend = "DOWNTREND"
+                    else:
+                        trend = "SIDEWAYS"
+                else:
+                    trend = "UPTREND" if change_pct > 0 else "DOWNTREND"
+
+                results.append({
+                    "symbol": sym,
+                    "ltp": round(ltp, 2),
+                    "change_pct": change_pct,
+                    "ema20": ema20,
+                    "trend": trend,
+                })
+
+        # टॉप गेनर्स से टॉप लूज़र्स के क्रम में सॉर्ट करें
+        results.sort(key=lambda x: x["change_pct"], reverse=True)
+        return {"updated_ist": dt.datetime.now(IST).strftime("%H:%M:%S"), "stocks": results}
+
+    except Exception as e:
+        reset_session()
+        raise HTTPException(500, f"Nifty Top 20 fetch error: {str(e)[:150]}")
 
 
 @app.get("/api/scan")
