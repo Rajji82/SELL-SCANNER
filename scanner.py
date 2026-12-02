@@ -1,5 +1,5 @@
-"""Option-selling scanner (Angel One SmartAPI) with Paper Trading, Time Exit, Trailing SL, Spreads & News."""
-import os, time, threading, math, datetime as dt, urllib.parse
+"""Option-selling scanner (Angel One SmartAPI) with Paper Trading, Time Exit, Trailing SL, Spreads, News & Telegram Alerts."""
+import os, time, threading, math, json, datetime as dt, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 import requests, pyotp
 from SmartApi import SmartConnect
@@ -15,6 +15,8 @@ CLIENT = os.environ.get("ANGEL_CLIENT_ID", "")
 PIN = os.environ.get("ANGEL_PIN", "")
 TOTP_SECRET = os.environ.get("ANGEL_TOTP_SECRET", "")
 APP_TOKEN = os.getenv("APP_TOKEN", "")
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 
 DELTA_MIN, DELTA_MAX = 0.10, 0.25
 MAX_SPREAD_PCT = 5.0
@@ -30,6 +32,7 @@ _api = None
 _master = {"day": None, "rows": []}
 _historical_cache = {}
 _news_cache = {}
+_sent_alerts = set()
 
 # Bot State with Paper Trading, Trailing SL & Time Exit
 _bot_lock = threading.Lock()
@@ -44,6 +47,44 @@ _bot_state = {
     "history": [],
     "logs": []
 }
+
+
+def send_telegram_alert(symbol, interval, data):
+    """BUY या SELL सिग्नल आने पर Telegram पर इंस्टेंट मैसेज भेजें।"""
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
+        return
+    if data.get("signal") not in ("BUY", "SELL"):
+        return
+
+    alert_key = f"{symbol}_{interval}_{data.get('candle_end_ist')}_{data.get('signal')}"
+    if alert_key in _sent_alerts:
+        return
+    _sent_alerts.add(alert_key)
+    if len(_sent_alerts) > 500:
+        _sent_alerts.clear()
+
+    emoji = "🔴 SELL" if data["signal"] == "SELL" else "🟢 BUY"
+    msg = (
+        f"*{emoji} SIGNAL: {symbol} ({interval}m)*\n"
+        f"🕒 Candle End: `{data.get('candle_end_ist')}`\n"
+        f"💰 Close: `{data.get('close')}` | EMA20: `{data.get('ema20')}`\n"
+        f"📊 Volume Ratio: `{data.get('vol_ratio', 'N/A')}x`\n"
+        f"🛑 Trailing SL: `{data.get('trailing_sl')}`\n"
+        f"🎯 Target (1:2): `{data.get('target_2r')}`"
+    )
+
+    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
+    payload = json.dumps({
+        "chat_id": TELEGRAM_CHAT_ID,
+        "text": msg,
+        "parse_mode": "Markdown",
+    }).encode("utf-8")
+
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(req, timeout=5)
+    except Exception as e:
+        print(f"Telegram alert failed for {symbol}: {e}")
 
 
 def log_bot(msg):
@@ -154,15 +195,15 @@ def get_technical_and_vol_stats(a, rows, sym):
         if len(candles) >= 30:
             closes = [float(c[4]) for c in candles]
             k = 2 / (20 + 1)
-            ema = closes[0]
-            for c in closes[1:]:
+            ema = sum(closes[:20]) / 20
+            for c in closes[20:]:
                 ema = (c * k) + (ema * (1 - k))
-            
+
             returns = []
             for i in range(1, len(closes)):
-                if closes[i-1] > 0 and closes[i] > 0:
-                    returns.append(math.log(closes[i] / closes[i-1]))
-            
+                if closes[i - 1] > 0 and closes[i] > 0:
+                    returns.append(math.log(closes[i] / closes[i - 1]))
+
             hv_series = []
             window = 20
             for i in range(window, len(returns)):
@@ -174,7 +215,7 @@ def get_technical_and_vol_stats(a, rows, sym):
 
             min_v = min(hv_series) if hv_series else 15.0
             max_v = max(hv_series) if hv_series else 45.0
-            
+
             _historical_cache[sym] = {
                 "date": today, "ema20": round(ema, 2),
                 "min_iv": min_v, "max_iv": max_v, "series": sorted(hv_series)
@@ -303,7 +344,7 @@ def scan_symbol(sym, min_days=3):
         if spread > MAX_SPREAD_PCT or oi < MIN_OI or vol < MIN_VOL:
             continue
         k, typ, lot = float(g["strikePrice"]), g["optionType"], int(m["lotsize"])
-        
+
         pop = round((1 - d) * 100, 1)
         pot = round(min(100.0, 2 * d * 100), 1)
         iv = round(float(g.get("impliedVolatility") or 0), 1)
@@ -370,41 +411,35 @@ def _bot_monitor_loop():
             tr = _bot_state["active_trade"]
 
         try:
-            # 1. Fetch current price
             a = api()
             res = a.getMarketData("LTP", {"NFO": [tr["token"]]})
             curr_ltp = float(res["data"]["fetched"][0]["ltp"])
-            
+
             entry = tr["entry_price"]
             lot = tr["lot_size"]
             current_pnl = round((entry - curr_ltp) * lot, 2)
             tr["current_ltp"] = curr_ltp
             tr["current_pnl"] = current_pnl
 
-            # 2. Trailing Stop-Loss Rule
-            # Jab munafa >= trigger (₹1000) ho, SL ko Cost (Entry Price) par lock karo
             if current_pnl >= _bot_state["trail_trigger"] and not tr["trailed"]:
                 tr["sl_price"] = entry
                 tr["trailed"] = True
                 log_bot(f"🎯 Profit ₹{current_pnl} cross hua! Trailing SL Entry ₹{entry} par Lock kar diya (Risk-Free).")
 
-            # 3. Check Target Hit
             if current_pnl >= _bot_state["target_profit"]:
                 _close_active_trade(reason=f"TARGET_HIT (+₹{current_pnl})")
                 continue
 
-            # 4. Check Stop-Loss Hit
             if curr_ltp >= tr["sl_price"]:
                 _close_active_trade(reason=f"SL_HIT (₹{curr_ltp} >= ₹{tr['sl_price']}, Loss: ₹{current_pnl})")
                 continue
 
-            # 5. Check Time-based Auto Exit (3:20 PM)
-            now_time = dt.datetime.now().strftime("%H:%M")
+            now_time = dt.datetime.now(IST).strftime("%H:%M")
             if now_time >= _bot_state["time_exit"]:
                 _close_active_trade(reason=f"TIME_EXIT ({_bot_state['time_exit']} PM auto square-off, PnL: ₹{current_pnl})")
                 continue
 
-        except Exception as e:
+        except Exception:
             time.sleep(2)
 
 
@@ -413,7 +448,7 @@ def _close_active_trade(reason="MANUAL"):
         tr = _bot_state["active_trade"]
         if not tr:
             return
-        tr["exit_time"] = dt.datetime.now().strftime("%H:%M:%S")
+        tr["exit_time"] = dt.datetime.now(IST).strftime("%H:%M:%S")
         tr["reason"] = reason
         _bot_state["history"].insert(0, tr)
         _bot_state["active_trade"] = None
@@ -424,6 +459,11 @@ threading.Thread(target=_bot_monitor_loop, daemon=True).start()
 
 
 app = FastAPI()
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "time": dt.datetime.now(IST).isoformat(timespec="seconds")}
 
 
 @app.get("/api/scan")
@@ -438,7 +478,7 @@ def scan(symbols: str = "NIFTY,BANKNIFTY", min_days: int = 3, x_key: str = Heade
         except Exception as e:
             reset_session()
             out.append({"symbol": sym, "error": str(e)[:200]})
-    return {"time": dt.datetime.now().strftime("%H:%M:%S"), "results": out}
+    return {"time": dt.datetime.now(IST).strftime("%H:%M:%S"), "results": out}
 
 
 @app.get("/api/stock-signals")
@@ -490,7 +530,9 @@ def stock_signals(
                 else:
                     result.update(history=history, status="OK")
             else:
-                result.update(signal_from_candles(payload.get("data") or [], now, interval))
+                sig_data = signal_from_candles(payload.get("data") or [], now, interval)
+                result.update(sig_data)
+                send_telegram_alert(symbol, interval, sig_data)
         except ValueError:
             result.update(signal="UNAVAILABLE", status="Invalid symbol or candle data")
         except Exception:
@@ -549,7 +591,7 @@ def _auto_run():
                 _auto["errors"].append(f"{s}: {str(e)[:80]}")
             _auto["done"] += 1
             _auto["picks"] = sorted(allp, key=lambda p: p["score"], reverse=True)[:25]
-        _auto["updated"] = dt.datetime.now().strftime("%d-%b %H:%M:%S")
+        _auto["updated"] = dt.datetime.now(IST).strftime("%d-%b %H:%M:%S")
     except Exception as e:
         reset_session()
         _auto["errors"].append(str(e)[:150])
@@ -607,7 +649,7 @@ def execute_trade_pick(pick: dict, x_key: str = Header(default="")):
     with _bot_lock:
         if _bot_state["active_trade"]:
             return {"status": "error", "message": "Pehle se 1 active trade chal raha hai!"}
-        
+
         trade = {
             "contract": pick["contract"],
             "token": pick["token"],
@@ -617,7 +659,7 @@ def execute_trade_pick(pick: dict, x_key: str = Header(default="")):
             "lot_size": int(pick["lot"]),
             "sl_price": float(pick["sl_price"]),
             "trailed": False,
-            "entry_time": dt.datetime.now().strftime("%H:%M:%S"),
+            "entry_time": dt.datetime.now(IST).strftime("%H:%M:%S"),
             "paper": _bot_state["paper_mode"],
             "current_pnl": 0.0
         }
@@ -640,7 +682,7 @@ def close_trade_manual(x_key: str = Header(default="")):
 def calculate_pnl(data: dict, x_key: str = Header(default="")):
     if APP_TOKEN and x_key != APP_TOKEN:
         raise HTTPException(status_code=401, detail="Unauthorized")
-    
+
     symbol = str(data.get("symbol", "NIFTY")).strip().upper()
     strike = float(data.get("strike", 0))
     entry_premium = float(data.get("entry_premium", 0))
@@ -657,7 +699,7 @@ def calculate_pnl(data: dict, x_key: str = Header(default="")):
         try:
             a, rows = api(), master()
             token, seg = get_token_for_symbol(rows, symbol)
-            
+
             c_params = {
                 "exchange": seg,
                 "symboltoken": token,
