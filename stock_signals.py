@@ -7,7 +7,7 @@ IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 EMA_PERIOD = 20
 ALPHA = 2 / (EMA_PERIOD + 1)
 ATR_PERIOD = 14
-ATR_MULTIPLIER = 1.5  # Trailing SL ke liye multiplier (1.5x ya 2.0x)
+ATR_MULTIPLIER = 1.5
 MIN_BARS = 100
 
 
@@ -33,14 +33,12 @@ def closed_bars(candles, now, interval):
 
 def calculate_ema_and_atr(bars):
     """TradingView-accurate SMA-seeded EMA20 and Wilder's ATR14."""
-    # 1. Exact EMA20 (First 20 closes ka SMA lekar start karein)
     ema = sum(ohlc[2] for _, ohlc in bars[:EMA_PERIOD]) / EMA_PERIOD
     prev_ema = ema
     for _, (_, _, close) in bars[EMA_PERIOD:]:
         prev_ema = ema
         ema += ALPHA * (close - ema)
 
-    # 2. Exact ATR14 (True Range + Wilder's Smoothing)
     true_ranges = []
     for i in range(1, len(bars)):
         high, low, _ = bars[i][1]
@@ -89,7 +87,6 @@ def signal_from_candles(candles, now, minutes=5):
     else:
         signal = crossover(previous_close, prev_ema, close, current_ema)
 
-    # Trailing Stop-Loss & Risk-Reward Target calculation
     sl_distance = atr * ATR_MULTIPLIER
     if signal == "BUY":
         trailing_sl = round(close - sl_distance, 2)
@@ -98,7 +95,6 @@ def signal_from_candles(candles, now, minutes=5):
         trailing_sl = round(close + sl_distance, 2)
         target_2r = round(close - (sl_distance * 2), 2)
     else:
-        # Active position tracking ke liye reference trailing levels
         trailing_sl = round(close + sl_distance, 2) if close < current_ema else round(close - sl_distance, 2)
         target_2r = None
 
@@ -114,3 +110,41 @@ def signal_from_candles(candles, now, minutes=5):
         "target_2r": target_2r,
         "status": status,
     }
+
+
+def daily_signal_history(candles, now, report_days):
+    """Reconstruct 15-minute crossovers using exact EMA20 and grade the next close."""
+    interval = dt.timedelta(minutes=15)
+    bars = closed_bars(candles, now, interval)
+    if len(bars) < MIN_BARS:
+        return None
+
+    first_date = now.date() - dt.timedelta(days=report_days - 1)
+    ema = sum(ohlc[2] for _, ohlc in bars[:EMA_PERIOD]) / EMA_PERIOD
+    previous_start, (_, _, previous_close) = bars[EMA_PERIOD - 1]
+    results = []
+
+    for index, (start, (_, _, close)) in enumerate(bars[EMA_PERIOD:], start=EMA_PERIOD):
+        next_ema = ema + ALPHA * (close - ema)
+        if (index >= MIN_BARS - 1 and start.date() >= first_date
+                and start - previous_start == interval):
+            signal = crossover(previous_close, ema, close, next_ema)
+            if signal != "WAIT":
+                next_start, next_ohlc = bars[index + 1] if index + 1 < len(bars) else (None, None)
+                next_close = next_ohlc[2] if next_ohlc else None
+                outcome = "PENDING"
+                if next_start == start + interval and next_start.date() == start.date():
+                    hit = next_close > close if signal == "BUY" else next_close < close
+                    outcome = "HIT" if hit else "MISS"
+                else:
+                    next_close = None
+                results.append({
+                    "trade_date": start.date().isoformat(),
+                    "candle_end_ist": (start + interval).isoformat(timespec="minutes"),
+                    "signal": signal,
+                    "event_close": close,
+                    "next_close": next_close,
+                    "outcome": outcome,
+                })
+        previous_start, previous_close, ema = start, close, next_ema
+    return results
