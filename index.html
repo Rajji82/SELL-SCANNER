@@ -157,7 +157,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
 .news-ticker b { color: var(--ink); }
 .tv-frame-wrap { height: 360px; border-radius: 8px; overflow: hidden; margin-top: 10px; display: none; border: 1px solid var(--border); }
 
-/* NIFTY Top 20 Trend Table */
+/* Data Tables (Top 20 & Intraday Signals) */
 .trend-table-wrap {
   background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
   overflow-x: auto;
@@ -167,10 +167,10 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
 }
 .trend-table th {
   background: var(--card); color: var(--mute); font-size: 11px; text-transform: uppercase;
-  letter-spacing: 0.6px; padding: 12px 16px; border-bottom: 1px solid var(--border);
+  letter-spacing: 0.6px; padding: 12px 16px; border-bottom: 1px solid var(--border); white-space: nowrap;
 }
 .trend-table td {
-  padding: 12px 16px; border-bottom: 1px solid var(--border); font-family: var(--font-mono);
+  padding: 12px 16px; border-bottom: 1px solid var(--border); font-family: var(--font-mono); white-space: nowrap;
 }
 .trend-table tr:last-child td { border-bottom: none; }
 .trend-table tr:hover { background: rgba(255, 255, 255, 0.02); }
@@ -324,6 +324,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
   <div class="tab-bar">
     <button class="tab-btn active" id="tab_scan" onclick="switchTab('scanner')">Live Opportunities</button>
     <button class="tab-btn" id="tab_top20" onclick="switchTab('top20')">📊 NIFTY Top 20 Trend</button>
+    <button class="tab-btn" id="tab_signals" onclick="switchTab('signals')">⚡ Intraday Signals (5m/15m)</button>
     <button class="tab-btn" id="tab_bt" onclick="switchTab('backtest')">Historical Backtester</button>
   </div>
 
@@ -377,7 +378,52 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     <div id="top20_chart_box" class="tv-frame-wrap" style="margin-top:16px;"></div>
   </div>
 
-  <!-- TAB 3: BACKTEST -->
+  <!-- TAB 3: INTRADAY SIGNALS (5m / 15m EMA20 + VOLUME + ATR SL) -->
+  <div id="view_signals" style="display:none;">
+    <div class="toolbar">
+      <div class="input-group">
+        <input type="text" id="sig_syms" value="RELIANCE,SBIN,INFY,HDFCBANK,TCS" placeholder="Max 10 NSE symbols (e.g. RELIANCE,SBIN)...">
+      </div>
+      <div style="width:150px;">
+        <select id="sig_interval">
+          <option value="5">5-Minute Candle</option>
+          <option value="15">15-Minute Candle</option>
+        </select>
+      </div>
+      <button class="btn btn-success" id="btn_sig" onclick="loadStockSignals()">⚡ Scan Signals</button>
+    </div>
+
+    <div style="font-size:12px;color:var(--mute);margin-bottom:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+      <span>Criteria: TradingView-exact EMA-20 Crossover + Volume &ge; 1.2x Avg + ATR(14) Trailing SL</span>
+      <span id="sig_as_of" style="font-family:var(--font-mono);color:var(--accent);"></span>
+    </div>
+
+    <div class="trend-table-wrap">
+      <table class="trend-table">
+        <thead>
+          <tr>
+            <th>Stock</th>
+            <th>Signal</th>
+            <th>Close / EMA-20</th>
+            <th>Volume Ratio</th>
+            <th>ATR (14)</th>
+            <th>Trailing SL</th>
+            <th>Target (1:2)</th>
+            <th>Candle End / Status</th>
+          </tr>
+        </thead>
+        <tbody id="sig_body">
+          <tr>
+            <td colspan="8" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">
+              "Scan Signals" पर क्लिक करें (BUY/SELL सिग्नल आने पर Telegram पर भी अलर्ट जाएगा)...
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- TAB 4: BACKTEST -->
   <div id="view_backtest" style="display:none;">
     <div class="bot-dock" style="background:var(--panel);">
       <h3 style="margin-bottom:12px;font-size:15px;font-weight:700;">Historical Option P&L Simulation</h3>
@@ -445,11 +491,16 @@ function acceptTerms() {
 function switchTab(t) {
   $('tab_scan').classList.toggle('active', t === 'scanner');
   $('tab_top20').classList.toggle('active', t === 'top20');
+  $('tab_signals').classList.toggle('active', t === 'signals');
   $('tab_bt').classList.toggle('active', t === 'backtest');
+
   $('view_scanner').style.display = t === 'scanner' ? 'block' : 'none';
   $('view_top20').style.display = t === 'top20' ? 'block' : 'none';
+  $('view_signals').style.display = t === 'signals' ? 'block' : 'none';
   $('view_backtest').style.display = t === 'backtest' ? 'block' : 'none';
+
   if (t === 'top20') loadNiftyTop20();
+  if (t === 'signals') loadStockSignals();
 }
 
 setInterval(() => {
@@ -543,6 +594,81 @@ function openTop20Chart(symbol) {
     "container_id": "top20_chart_box"
   });
   wrap.scrollIntoView({ behavior: "smooth" });
+}
+
+// Intraday Stock Signals Logic (/api/stock-signals)
+async function loadStockSignals() {
+  const btn = $('btn_sig');
+  const tbody = $('sig_body');
+  const syms = $('sig_syms').value.trim();
+  const interval = $('sig_interval').value;
+
+  if (!syms) return;
+
+  btn.disabled = true;
+  btn.textContent = "⏳ Scanning...";
+  tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">कैंडल्स, Volume Ratio और ATR(14) कैलकुलेट हो रहे हैं...</td></tr>';
+
+  try {
+    const url = `/api/stock-signals?symbols=${encodeURIComponent(syms)}&interval=${interval}`;
+    const r = await fetch(url, { headers: { "x-key": key } });
+    if (r.status === 401) {
+      key = prompt("App Password:") || "";
+      localStorage.setItem("key", key);
+      btn.disabled = false;
+      btn.textContent = "⚡ Scan Signals";
+      return loadStockSignals();
+    }
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "Failed to fetch signals");
+
+    $('sig_as_of').textContent = d.as_of_ist ? `As of: ${d.as_of_ist}` : "";
+
+    let rowsHtml = '';
+    for (const s of (d.results || [])) {
+      let sigBadge = '';
+      if (s.signal === "BUY") {
+        sigBadge = '<span class="tag tag-safe">🟢 BUY</span>';
+      } else if (s.signal === "SELL") {
+        sigBadge = '<span class="tag tag-hot">🔴 SELL</span>';
+      } else if (s.signal === "WAIT") {
+        sigBadge = '<span class="tag tag-warn">🟡 WAIT</span>';
+      } else {
+        sigBadge = `<span class="tag tag-blue">${esc(s.signal || 'N/A')}</span>`;
+      }
+
+      const closeTxt = s.close != null ? `₹${Number(s.close).toFixed(2)}` : "-";
+      const emaTxt = s.ema20 != null ? `₹${Number(s.ema20).toFixed(2)}` : "-";
+      const volVal = s.vol_ratio != null ? Number(s.vol_ratio) : null;
+      const volColor = volVal != null && volVal >= 1.2 ? "var(--ok)" : "var(--mute)";
+      const volTxt = volVal != null ? `${volVal.toFixed(2)}x` : "-";
+      const atrTxt = s.atr14 != null ? `₹${Number(s.atr14).toFixed(2)}` : "-";
+      const slTxt = s.trailing_sl != null ? `₹${Number(s.trailing_sl).toFixed(2)}` : "-";
+      const tgtTxt = s.target_2r != null ? `₹${Number(s.target_2r).toFixed(2)}` : "-";
+      const timeStatus = s.candle_end_ist
+        ? `${esc(s.candle_end_ist.split('T')[1] || s.candle_end_ist)} (${esc(s.status || 'OK')})`
+        : esc(s.status || '-');
+
+      rowsHtml += `
+        <tr>
+          <td style="font-weight:700;color:var(--ink);">${esc(s.symbol)}</td>
+          <td>${sigBadge}</td>
+          <td>${closeTxt} <span style="color:var(--mute);font-size:11px;">/ ${emaTxt}</span></td>
+          <td style="color:${volColor};font-weight:700;">${volTxt}</td>
+          <td>${atrTxt}</td>
+          <td style="color:var(--danger);font-weight:700;">${slTxt}</td>
+          <td style="color:var(--ok);font-weight:700;">${tgtTxt}</td>
+          <td style="color:var(--mute);font-size:12px;">${timeStatus}</td>
+        </tr>`;
+    }
+
+    tbody.innerHTML = rowsHtml || '<tr><td colspan="8" style="text-align:center;padding:20px;">No results returned.</td></tr>';
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
+  }
+
+  btn.disabled = false;
+  btn.textContent = "⚡ Scan Signals";
 }
 
 let cardCounter = 0;
