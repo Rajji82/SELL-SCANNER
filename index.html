@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0b0e14">
+<meta name="mobile-web-app-capable" content="yes">
 <title>AlphaOption Pro | Scanner & Auto-Trading Bot</title>
 <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -71,7 +73,7 @@ header {
 .tab-bar { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin-bottom: 20px; overflow-x: auto; }
 .tab-btn {
   background: transparent; border: none; color: var(--mute); font-family: var(--font-sans);
-  padding: 10px 18px; font-size: 13px; font-weight: 600; cursor: pointer; position: relative; white-space: nowrap;
+  padding: 10px 16px; font-size: 13px; font-weight: 600; cursor: pointer; position: relative; white-space: nowrap;
 }
 .tab-btn:hover { color: var(--ink); }
 .tab-btn.active { color: var(--ink); }
@@ -124,6 +126,15 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
   justify-content: space-between; align-items: center; font-weight: 600;
 }
 
+/* Iron Condor Combo Box */
+.ic-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; margin-bottom: 18px; }
+.ic-card {
+  background: linear-gradient(135deg, rgba(14, 203, 129, 0.08), rgba(56, 97, 251, 0.08));
+  border: 1px solid rgba(14, 203, 129, 0.4);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+
 /* Cards */
 .cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; }
 .opp-card {
@@ -168,7 +179,6 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
 .news-ticker b { color: var(--ink); }
 .tv-frame-wrap { height: 400px; border-radius: 10px; overflow: hidden; margin-top: 12px; display: none; border: 1px solid var(--border-light); background: var(--panel); }
 
-/* AI Verdict & Morning Brief Card */
 .ai-verdict-box {
   background: linear-gradient(135deg, rgba(56, 97, 251, 0.12), rgba(121, 40, 202, 0.12));
   border: 1px solid rgba(56, 97, 251, 0.45);
@@ -178,7 +188,6 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
   display: none;
 }
 
-/* Data Tables */
 .trend-table-wrap {
   background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
   overflow-x: auto;
@@ -207,7 +216,64 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
   margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--border);
 }
 
-/* SEBI Modal */
+/* Live Order Flow Volume Animation */
+.of-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 16px; }
+.of-card {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+  padding: 16px; position: relative; overflow: hidden; transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+.of-card.pulse-buy {
+  border-color: rgba(14, 203, 129, 0.75);
+  box-shadow: 0 0 22px rgba(14, 203, 129, 0.22);
+}
+.of-card.pulse-sell {
+  border-color: rgba(246, 70, 93, 0.75);
+  box-shadow: 0 0 22px rgba(246, 70, 93, 0.22);
+}
+.of-tug-wrap {
+  height: 16px; background: var(--danger); border-radius: 999px; overflow: hidden;
+  display: flex; position: relative; margin: 10px 0; border: 1px solid var(--border-light);
+}
+.of-tug-buy {
+  height: 100%; background: linear-gradient(90deg, #099e63, #0ecb81, #3ef5ad);
+  transition: width 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  position: relative; overflow: hidden;
+}
+.of-tug-buy::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.35), transparent);
+  animation: ofShimmer 1.8s infinite linear;
+}
+@keyframes ofShimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+.of-burst {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+  border-radius: 999px; font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+}
+.of-burst-buy { background: var(--ok-bg); color: var(--ok); border: 1px solid rgba(14,203,129,0.45); animation: popScale 0.45s ease; }
+.of-burst-sell { background: var(--danger-bg); color: var(--danger); border: 1px solid rgba(246,70,93,0.45); animation: popScale 0.45s ease; }
+.of-burst-idle { background: var(--card); color: var(--mute); border: 1px solid var(--border); }
+@keyframes popScale {
+  0% { transform: scale(0.92); }
+  50% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+.of-depth-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; font-family: var(--font-mono); font-size: 11px; }
+.of-depth-row {
+  position: relative; display: flex; justify-content: space-between; padding: 3px 6px;
+  border-radius: 4px; overflow: hidden; z-index: 1;
+}
+.of-depth-fill-buy {
+  position: absolute; right: 0; top: 0; bottom: 0; background: rgba(14, 203, 129, 0.16);
+  z-index: -1; transition: width 0.5s ease;
+}
+.of-depth-fill-sell {
+  position: absolute; left: 0; top: 0; bottom: 0; background: rgba(246, 70, 93, 0.16);
+  z-index: -1; transition: width 0.5s ease;
+}
+
 .modal-overlay {
   display: flex; position: fixed; inset: 0; background: rgba(0,0,0,0.85); z-index: 9999;
   padding: 16px; overflow-y: auto; align-items: center; justify-content: center;
@@ -323,13 +389,11 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
       </div>
     </div>
 
-    <!-- Kill Switch Trigger State -->
     <div id="kill_banner" class="kill-switch-active">
       <span id="kill_msg">🚨 KILL SWITCH LOCKED: Daily Loss Threshold Reached.</span>
       <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="unlockKillSwitch()">Force Override</button>
     </div>
 
-    <!-- Active Trade Floating Banner -->
     <div id="live_trade_box" class="active-pos-box">
       <div class="active-pos-header">
         <div>
@@ -347,14 +411,16 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
 
   <!-- Tabs Navigation -->
   <div class="tab-bar">
-    <button class="tab-btn active" id="tab_scan" onclick="switchTab('scanner')">Live Opportunities</button>
+    <button class="tab-btn active" id="tab_scan" onclick="switchTab('scanner')">Live Opportunities &amp; Iron Condor</button>
+    <button class="tab-btn" id="tab_orderflow" onclick="switchTab('orderflow')">🌊 Live Order Flow</button>
     <button class="tab-btn" id="tab_top20" onclick="switchTab('top20')">📊 NIFTY Top 20 Trend</button>
-    <button class="tab-btn" id="tab_signals" onclick="switchTab('signals')">⚡ Intraday Signals (5m/15m)</button>
+    <button class="tab-btn" id="tab_signals" onclick="switchTab('signals')">⚡ Intraday (VWAP + ADX)</button>
     <button class="tab-btn" id="tab_custom" onclick="switchTab('custom')">🎯 My 15m Strategy</button>
+    <button class="tab-btn" id="tab_pro" onclick="switchTab('pro')">🚀 Pro Setups (ORB + NR7 + 200EMA)</button>
     <button class="tab-btn" id="tab_bt" onclick="switchTab('backtest')">Historical Backtester</button>
   </div>
 
-  <!-- TAB 1: SCANNER -->
+  <!-- TAB 1: SCANNER + AUTO IRON CONDOR BUILDER -->
   <div id="view_scanner">
     <div class="toolbar">
       <div class="input-group">
@@ -365,16 +431,40 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     </div>
 
     <div id="news_container"></div>
+    <div id="ic_container" class="ic-grid"></div>
     <div id="out" class="cards-grid"></div>
   </div>
 
-  <!-- TAB 2: NIFTY TOP 20 TREND TRACKER -->
+  <!-- TAB 2: LIVE ORDER FLOW VOLUME ANIMATION -->
+  <div id="view_orderflow" style="display:none;">
+    <div class="toolbar">
+      <div class="input-group">
+        <input type="text" id="of_syms" value="RELIANCE,SBIN,HDFCBANK,INFY,CRUDEOIL,NATURALGAS" placeholder="NSE & MCX symbols (e.g. RELIANCE,CRUDEOIL)...">
+      </div>
+      <button class="btn btn-success" id="btn_of_toggle" onclick="toggleOrderFlowStream()">⏸ Pause Live Stream (2.5s)</button>
+      <button class="btn btn-outline" onclick="loadOrderFlow(false)">🔄 Refresh Now</button>
+    </div>
+
+    <div style="font-size:12px;color:var(--mute);margin-bottom:14px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+      <span>
+        रियल-टाइम <b>Total Buy vs Sell Order Quantity</b>, <b>Tick Volume Delta</b> और <b>5-Level Market Depth</b>
+        <span id="of_stream_badge" style="color:var(--ok);font-weight:700;margin-left:8px;">🟢 LIVE STREAMING (2.5s)</span>
+      </span>
+      <span id="of_as_of" style="font-family:var(--font-mono);color:var(--accent);"></span>
+    </div>
+
+    <div id="of_container" class="of-grid">
+      <div style="color:var(--mute);padding:20px;">Live Order Flow लोड हो रहा है...</div>
+    </div>
+  </div>
+
+  <!-- TAB 3: NIFTY TOP 20 TREND TRACKER -->
   <div id="view_top20" style="display:none;">
     <div class="toolbar" style="justify-content:space-between;align-items:center;">
       <div>
         <h3 style="font-size:15px;font-weight:700;">📊 NIFTY 50 Heavyweight Top 20 Trend</h3>
         <p style="font-size:12px;color:var(--mute);">
-          Live LTP vs Daily EMA-20 Trend Status
+          Live LTP vs Daily EMA-20 &amp; ADX(14) Trend Strength
           <span style="color:var(--ok);margin-left:6px;font-weight:600;">🟢 Auto-Refresh: ON (60s)</span>
           <span id="top20_time" style="color:var(--accent);font-family:var(--font-mono);margin-left:6px;"></span>
         </p>
@@ -396,13 +486,14 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
             <th>Live LTP (₹)</th>
             <th>Today Change</th>
             <th>Daily EMA-20</th>
+            <th>ADX (14)</th>
             <th>Market Trend</th>
             <th>Action</th>
           </tr>
         </thead>
         <tbody id="top20_body">
           <tr>
-            <td colspan="6" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">
+            <td colspan="7" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">
               "Refresh Top 20" बटन दबाएं या ऊपर टैब पर क्लिक करें...
             </td>
           </tr>
@@ -412,7 +503,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     <div id="top20_chart_box" class="tv-frame-wrap" style="margin-top:16px;"></div>
   </div>
 
-  <!-- TAB 3: INTRADAY SIGNALS (NSE + MCX Commodities) + MULTI-AGENT AI VERDICT + 15m REPORT -->
+  <!-- TAB 4: INTRADAY SIGNALS (VWAP + ADX REGIME FILTER) -->
   <div id="view_signals" style="display:none;">
     <div class="toolbar">
       <div class="input-group">
@@ -429,7 +520,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     </div>
 
     <div style="font-size:12px;color:var(--mute);margin-bottom:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-      <span>NSE &amp; MCX (CRUDEOIL, NATURALGAS, GOLDM, SILVERM) | Bull vs Bear + Risk Verdict <b style="color:var(--ok);margin-left:6px;">🟢 Auto-Refresh: ON (60s)</b></span>
+      <span>NSE &amp; MCX | Intraday VWAP + ADX(14) Regime Filter <b style="color:var(--ok);margin-left:6px;">🟢 Auto-Refresh: ON (60s)</b></span>
       <span id="sig_as_of" style="font-family:var(--font-mono);color:var(--accent);"></span>
     </div>
 
@@ -442,18 +533,18 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
             <th>Symbol</th>
             <th>Signal</th>
             <th>Close / EMA-20</th>
-            <th>Volume Ratio</th>
-            <th>ATR (14)</th>
+            <th>VWAP Position</th>
+            <th>ADX (Regime)</th>
+            <th>Vol Ratio</th>
             <th>Trailing SL</th>
             <th>Target (1:2)</th>
-            <th>Candle End / Status</th>
             <th>Action</th>
           </tr>
         </thead>
         <tbody id="sig_body">
           <tr>
             <td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">
-              "Scan Signals" पर क्लिक करें (BUY/SELL सिग्नल आने पर Bull vs Bear + Risk Verdict दिखेगा)...
+              "Scan Signals" पर क्लिक करें (VWAP और ADX Regime फ़िल्टर के साथ सिग्नल दिखेंगे)...
             </td>
           </tr>
         </tbody>
@@ -511,7 +602,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     </div>
   </div>
 
-  <!-- TAB 4: CUSTOM 15-MIN STRATEGY (RSI 14 + EMA 25 + OPEN=LOW/HIGH) -->
+  <!-- TAB 5: CUSTOM 15-MIN STRATEGY (RSI 14 + EMA 25 + OPEN=LOW/HIGH + VWAP/ADX) -->
   <div id="view_custom" style="display:none;">
     <div class="toolbar">
       <div class="input-group">
@@ -534,8 +625,8 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
 
     <div style="font-size:12px;color:var(--mute);margin-bottom:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
       <span>
-        <b style="color:var(--ok);">BUY:</b> RSI(14)&gt;58 + Open=Low + Close&gt;EMA25 &nbsp;|&nbsp;
-        <b style="color:var(--danger);">SELL:</b> RSI(14)&lt;40 + Open=High + Close&lt;EMA25
+        <b style="color:var(--ok);">BUY:</b> RSI&gt;58 + O=L + Close&gt;EMA25 &nbsp;|&nbsp;
+        <b style="color:var(--danger);">SELL:</b> RSI&lt;40 + O=H + Close&lt;EMA25
         <b style="color:var(--ok);margin-left:8px;">🟢 Auto-Refresh: ON (60s)</b>
       </span>
       <span id="cust_as_of" style="font-family:var(--font-mono);color:var(--accent);"></span>
@@ -551,10 +642,10 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
             <th>Signal</th>
             <th>RSI (14)</th>
             <th>Close / EMA-25</th>
-            <th>Open = Low/High</th>
+            <th>Candle</th>
+            <th>VWAP / ADX</th>
             <th>Stop-Loss</th>
             <th>Target (1:2)</th>
-            <th>Candle (IST)</th>
             <th>Action</th>
           </tr>
         </thead>
@@ -570,7 +661,79 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     <div id="cust_chart_box" class="tv-frame-wrap" style="margin-top:16px;"></div>
   </div>
 
-  <!-- TAB 5: BACKTEST -->
+  <!-- TAB 6: PRO SETUPS (15m ORB + VWAP BREAKOUT & 200-EMA PULLBACK + NR7 SQUEEZE) -->
+  <div id="view_pro" style="display:none;">
+    <div class="toolbar">
+      <div class="input-group">
+        <input type="text" id="pro_syms" value="RELIANCE,SBIN,INFY,HDFCBANK,TCS,ICICIBANK,LT,CRUDEOIL,GOLDM" placeholder="NSE & MCX symbols...">
+      </div>
+      <button class="btn btn-success" id="btn_pro" onclick="loadProStrategies(false)">🚀 Scan Pro Setups</button>
+    </div>
+
+    <div style="margin-bottom:12px;">
+      <h3 style="font-size:15px;font-weight:700;">⚡ 1. Intraday 15-Min ORB + VWAP Breakout</h3>
+      <p style="font-size:12px;color:var(--mute);">पहली 15-मिनट कैंडल (ORH/ORL) के ऊपर/नीचे VWAP और Volume (&gt;1.2x) के साथ ब्रेकआउट</p>
+    </div>
+
+    <div class="trend-table-wrap">
+      <table class="trend-table">
+        <thead>
+          <tr>
+            <th>Symbol</th>
+            <th>ORB Signal</th>
+            <th>CMP (₹)</th>
+            <th>15m ORH / ORL</th>
+            <th>VWAP</th>
+            <th>Vol Ratio</th>
+            <th>Stop-Loss</th>
+            <th>Target (1:2)</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="orb_body">
+          <tr>
+            <td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">
+              "Scan Pro Setups" पर क्लिक करें...
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="sub-section">
+      <div style="margin-bottom:12px;">
+        <h3 style="font-size:15px;font-weight:700;">🌊 2. Positional 200-EMA + RSI(14) Pullback &amp; NR7 Volatility Squeeze</h3>
+        <p style="font-size:12px;color:var(--mute);">200-EMA अपट्रेंड में सस्ता RSI(38–48) पुलबैक या पिछले 7 दिनों की सबसे छोटी रेंज (NR7 Squeeze)</p>
+      </div>
+
+      <div class="trend-table-wrap">
+        <table class="trend-table">
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th>Setup Badge</th>
+              <th>Close (₹)</th>
+              <th>Daily 200-EMA</th>
+              <th>Daily RSI(14)</th>
+              <th>ADX(14)</th>
+              <th>Prev High / Low</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="swing_body">
+            <tr>
+              <td colspan="8" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">
+                "Scan Pro Setups" पर क्लिक करें...
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div id="pro_chart_box" class="tv-frame-wrap" style="margin-top:16px;"></div>
+  </div>
+
+  <!-- TAB 7: BACKTEST -->
   <div id="view_backtest" style="display:none;">
     <div class="bot-dock" style="background:var(--panel);">
       <h3 style="margin-bottom:12px;font-size:15px;font-weight:700;">Historical Option P&L Simulation</h3>
@@ -622,6 +785,8 @@ let key = localStorage.getItem("key") || "";
 let activeTab = "scanner";
 let isRefreshingTab = false;
 let lastHistoryRows = [];
+let ofStreamActive = true;
+let ofTimer = null;
 
 // SEBI Modal Logic
 if (!localStorage.getItem("terms_ok")) {
@@ -641,20 +806,35 @@ function acceptTerms() {
 function switchTab(t) {
   activeTab = t;
   $('tab_scan').classList.toggle('active', t === 'scanner');
+  $('tab_orderflow').classList.toggle('active', t === 'orderflow');
   $('tab_top20').classList.toggle('active', t === 'top20');
   $('tab_signals').classList.toggle('active', t === 'signals');
   $('tab_custom').classList.toggle('active', t === 'custom');
+  $('tab_pro').classList.toggle('active', t === 'pro');
   $('tab_bt').classList.toggle('active', t === 'backtest');
 
   $('view_scanner').style.display = t === 'scanner' ? 'block' : 'none';
+  $('view_orderflow').style.display = t === 'orderflow' ? 'block' : 'none';
   $('view_top20').style.display = t === 'top20' ? 'block' : 'none';
   $('view_signals').style.display = t === 'signals' ? 'block' : 'none';
   $('view_custom').style.display = t === 'custom' ? 'block' : 'none';
+  $('view_pro').style.display = t === 'pro' ? 'block' : 'none';
   $('view_backtest').style.display = t === 'backtest' ? 'block' : 'none';
+
+  if (ofTimer) { clearInterval(ofTimer); ofTimer = null; }
 
   if (t === 'top20') loadNiftyTop20(false);
   if (t === 'signals') loadStockSignals(false);
   if (t === 'custom') loadCustomStrategy(false);
+  if (t === 'pro') loadProStrategies(false);
+  if (t === 'orderflow') {
+    loadOrderFlow(false);
+    ofTimer = setInterval(() => {
+      if (!document.hidden && activeTab === 'orderflow' && ofStreamActive) {
+        loadOrderFlow(true);
+      }
+    }, 2500);
+  }
 }
 
 setInterval(() => {
@@ -670,7 +850,6 @@ setInterval(() => {
   else if (activeTab === 'custom') loadCustomStrategy(true);
 }, 60000);
 
-// Color-coded Risk Rating Badge Helper (HIGH / MEDIUM / AVOID)
 function getRiskRatingBadge(riskRating, verdictText = "") {
   let r = String(riskRating || "").trim().toUpperCase();
   if (!r && verdictText) {
@@ -679,12 +858,8 @@ function getRiskRatingBadge(riskRating, verdictText = "") {
     else if (up.includes("HIGH")) r = "HIGH";
     else r = "MEDIUM";
   }
-  if (r === "HIGH") {
-    return '<span class="risk-badge risk-high">🟢 HIGH CONVICTION</span>';
-  }
-  if (r === "AVOID" || r === "TRAP") {
-    return '<span class="risk-badge risk-avoid">🔴 AVOID / TRAP</span>';
-  }
+  if (r === "HIGH") return '<span class="risk-badge risk-high">🟢 HIGH CONVICTION</span>';
+  if (r === "AVOID" || r === "TRAP") return '<span class="risk-badge risk-avoid">🔴 AVOID / TRAP</span>';
   return '<span class="risk-badge risk-medium">🟡 MEDIUM CAUTION</span>';
 }
 
@@ -694,50 +869,24 @@ function getTvWidgetSymbol(rawSym) {
   if (sym === "BANKNIFTY") return "BSE:BANKEX";
 
   const commodityMap = {
-    "CRUDEOIL": "TVC:USOIL",
-    "CRUDEOILM": "TVC:USOIL",
-    "NATURALGAS": "TVC:NATURALGAS",
-    "NATGASMINI": "TVC:NATURALGAS",
-    "GOLD": "TVC:GOLD",
-    "GOLDM": "TVC:GOLD",
-    "GOLDGUINEA": "TVC:GOLD",
-    "GOLDPETAL": "TVC:GOLD",
-    "SILVER": "TVC:SILVER",
-    "SILVERM": "TVC:SILVER",
-    "SILVERMIC": "TVC:SILVER",
-    "COPPER": "CAPITALCOM:COPPER",
-    "ZINC": "CAPITALCOM:ZINC",
-    "ALUMINIUM": "CAPITALCOM:ALUMINIUM",
-    "LEAD": "CAPITALCOM:LEAD"
+    "CRUDEOIL": "TVC:USOIL", "CRUDEOILM": "TVC:USOIL",
+    "NATURALGAS": "TVC:NATURALGAS", "NATGASMINI": "TVC:NATURALGAS",
+    "GOLD": "TVC:GOLD", "GOLDM": "TVC:GOLD", "GOLDGUINEA": "TVC:GOLD", "GOLDPETAL": "TVC:GOLD",
+    "SILVER": "TVC:SILVER", "SILVERM": "TVC:SILVER", "SILVERMIC": "TVC:SILVER",
+    "COPPER": "CAPITALCOM:COPPER", "ZINC": "CAPITALCOM:ZINC",
+    "ALUMINIUM": "CAPITALCOM:ALUMINIUM", "LEAD": "CAPITALCOM:LEAD"
   };
   if (commodityMap[sym]) return commodityMap[sym];
 
   const bseMap = {
-    "M&M": "BSE:M_M",
-    "BAJAJ-AUTO": "BSE:BAJAJ_AUTO",
-    "TATAMOTORS": "BSE:TATAMOTORS",
-    "ADANIENT": "BSE:ADANIENT",
-    "BHARTIARTL": "BSE:BHARTIARTL",
-    "HINDUNILVR": "BSE:HINDUNILVR",
-    "SUNPHARMA": "BSE:SUNPHARMA",
-    "BAJFINANCE": "BSE:BAJFINANCE",
-    "KOTAKBANK": "BSE:KOTAKBANK",
-    "ICICIBANK": "BSE:ICICIBANK",
-    "AXISBANK": "BSE:AXISBANK",
-    "HDFCBANK": "BSE:HDFCBANK",
-    "RELIANCE": "BSE:RELIANCE",
-    "INFY": "BSE:INFY",
-    "TCS": "BSE:TCS",
-    "SBIN": "BSE:SBIN",
-    "LT": "BSE:LT",
-    "ITC": "BSE:ITC",
-    "MARUTI": "BSE:MARUTI",
-    "TITAN": "BSE:TITAN",
-    "ONGC": "BSE:ONGC",
-    "HCLTECH": "BSE:HCLTECH",
-    "LICI": "BSE:LICI"
+    "M&M": "BSE:M_M", "BAJAJ-AUTO": "BSE:BAJAJ_AUTO", "TATAMOTORS": "BSE:TATAMOTORS",
+    "ADANIENT": "BSE:ADANIENT", "BHARTIARTL": "BSE:BHARTIARTL", "HINDUNILVR": "BSE:HINDUNILVR",
+    "SUNPHARMA": "BSE:SUNPHARMA", "BAJFINANCE": "BSE:BAJFINANCE", "KOTAKBANK": "BSE:KOTAKBANK",
+    "ICICIBANK": "BSE:ICICIBANK", "AXISBANK": "BSE:AXISBANK", "HDFCBANK": "BSE:HDFCBANK",
+    "RELIANCE": "BSE:RELIANCE", "INFY": "BSE:INFY", "TCS": "BSE:TCS", "SBIN": "BSE:SBIN",
+    "LT": "BSE:LT", "ITC": "BSE:ITC", "MARUTI": "BSE:MARUTI", "TITAN": "BSE:TITAN",
+    "ONGC": "BSE:ONGC", "HCLTECH": "BSE:HCLTECH", "LICI": "BSE:LICI"
   };
-
   if (bseMap[sym]) return bseMap[sym];
   return "BSE:" + sym.replace(/[^A-Z0-9]/g, "_");
 }
@@ -756,6 +905,150 @@ function getTvExternalUrl(rawSym) {
     return `https://in.tradingview.com/chart/?symbol=MCX%3A${encodeURIComponent(sym)}1!`;
   }
   return `https://in.tradingview.com/chart/?symbol=NSE%3A${encodeURIComponent(sym)}`;
+}
+
+// ---- Live Order Flow Volume Animation Logic ----
+function toggleOrderFlowStream() {
+  ofStreamActive = !ofStreamActive;
+  const btn = $('btn_of_toggle');
+  const badge = $('of_stream_badge');
+  if (ofStreamActive) {
+    btn.textContent = "⏸ Pause Live Stream (2.5s)";
+    btn.className = "btn btn-success";
+    badge.textContent = "🟢 LIVE STREAMING (2.5s)";
+    badge.style.color = "var(--ok)";
+    loadOrderFlow(true);
+  } else {
+    btn.textContent = "▶ Resume Live Stream";
+    btn.className = "btn btn-outline";
+    badge.textContent = "⏸ PAUSED";
+    badge.style.color = "var(--warn)";
+  }
+}
+
+function fmtQty(n) {
+  const num = Number(n || 0);
+  if (num >= 10000000) return (num / 10000000).toFixed(2) + " Cr";
+  if (num >= 100000) return (num / 100000).toFixed(2) + " L";
+  if (num >= 1000) return (num / 1000).toFixed(1) + " K";
+  return String(num);
+}
+
+let ofBusy = false;
+async function loadOrderFlow(isSilent = false) {
+  if (ofBusy) return;
+  const syms = $('of_syms').value.trim();
+  if (!syms) return;
+
+  ofBusy = true;
+  try {
+    const r = await fetch(`/api/order-flow?symbols=${encodeURIComponent(syms)}`, {
+      headers: { "x-key": key }
+    });
+    if (r.status === 401) {
+      ofBusy = false;
+      key = prompt("App Password:") || "";
+      localStorage.setItem("key", key);
+      return loadOrderFlow(false);
+    }
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "Order flow error");
+
+    $('of_as_of').textContent = d.as_of_ist ? `Last Tick: ${d.as_of_ist} IST` : "";
+
+    let html = '';
+    for (const s of (d.results || [])) {
+      if (s.error) {
+        html += `<div class="of-card"><b>${esc(s.symbol)}</b>: <span style="color:var(--danger)">${esc(s.error)}</span></div>`;
+        continue;
+      }
+
+      const pulseClass = s.tick_side === "BUY" ? "pulse-buy" : (s.tick_side === "SELL" ? "pulse-sell" : "");
+      const chgColor = s.change_pct >= 0 ? "var(--ok)" : "var(--danger)";
+      const chgSign = s.change_pct > 0 ? "+" : "";
+      const exchTag = s.exchange === "MCX" ? '<span style="font-size:10px;color:var(--warn);margin-left:4px;">[MCX]</span>' : '';
+
+      let pressTag = '<span class="tag tag-warn">⚖️ BALANCED</span>';
+      if (s.pressure.includes("BUYING")) pressTag = `<span class="tag tag-safe">🟢 ${esc(s.pressure)}</span>`;
+      else if (s.pressure.includes("SELLING")) pressTag = `<span class="tag tag-hot">🔴 ${esc(s.pressure)}</span>`;
+
+      let burstBadge = `<span class="of-burst of-burst-idle">Vol: ${fmtQty(s.trade_volume)}</span>`;
+      if (s.vol_delta > 0 && s.tick_side === "BUY") {
+        burstBadge = `<span class="of-burst of-burst-buy">▲ +${fmtQty(s.vol_delta)} BUY FLOW</span>`;
+      } else if (s.vol_delta > 0 && s.tick_side === "SELL") {
+        burstBadge = `<span class="of-burst of-burst-sell">▼ +${fmtQty(s.vol_delta)} SELL FLOW</span>`;
+      } else if (s.vol_delta > 0) {
+        burstBadge = `<span class="of-burst of-burst-idle">⚡ +${fmtQty(s.vol_delta)} TICK</span>`;
+      }
+
+      const maxBookQty = Math.max(
+        1,
+        ...(s.buy_depth || []).map(b => b.qty),
+        ...(s.sell_depth || []).map(a => a.qty)
+      );
+
+      let depthRows = '';
+      for (let i = 0; i < 5; i++) {
+        const b = (s.buy_depth || [])[i];
+        const a = (s.sell_depth || [])[i];
+        const bWidth = b ? Math.min(100, Math.round((b.qty / maxBookQty) * 100)) : 0;
+        const aWidth = a ? Math.min(100, Math.round((a.qty / maxBookQty) * 100)) : 0;
+
+        depthRows += `
+          <div class="of-depth-row">
+            <div class="of-depth-fill-buy" style="width:${bWidth}%"></div>
+            <span style="color:var(--ok);">${b ? fmtQty(b.qty) : '-'}</span>
+            <span style="color:var(--ink);">${b ? b.price.toFixed(2) : '-'}</span>
+          </div>
+          <div class="of-depth-row">
+            <div class="of-depth-fill-sell" style="width:${aWidth}%"></div>
+            <span style="color:var(--ink);">${a ? a.price.toFixed(2) : '-'}</span>
+            <span style="color:var(--danger);">${a ? fmtQty(a.qty) : '-'}</span>
+          </div>`;
+      }
+
+      html += `
+        <div class="of-card ${pulseClass}">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <div>
+              <span style="font-weight:800;font-size:15px;font-family:var(--font-mono);">${esc(s.symbol)}${exchTag}</span>
+              <span style="font-family:var(--font-mono);font-size:13px;margin-left:8px;">₹${s.ltp.toFixed(2)}</span>
+              <span style="font-family:var(--font-mono);font-size:11.5px;color:${chgColor};font-weight:700;">(${chgSign}${s.change_pct.toFixed(2)}%)</span>
+            </div>
+            ${pressTag}
+          </div>
+
+          <div style="margin-top:10px;">
+            <div style="display:flex;justify-content:space-between;font-size:11.5px;font-family:var(--font-mono);font-weight:700;">
+              <span style="color:var(--ok);">BUY: ${s.buy_pct}% (${fmtQty(s.tot_buy_qty)})</span>
+              <span style="color:var(--danger);">SELL: ${s.sell_pct}% (${fmtQty(s.tot_sell_qty)})</span>
+            </div>
+            <div class="of-tug-wrap">
+              <div class="of-tug-buy" style="width:${s.buy_pct}%"></div>
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;">
+            ${burstBadge}
+            <span style="font-size:11px;color:var(--mute);font-family:var(--font-mono);">Total Vol: ${fmtQty(s.trade_volume)}</span>
+          </div>
+
+          <div class="of-depth-grid">
+            <div style="color:var(--mute);font-size:10px;text-transform:uppercase;">Bid Qty / Price</div>
+            <div style="color:var(--mute);font-size:10px;text-transform:uppercase;text-align:right;">Ask Price / Qty</div>
+            ${depthRows}
+          </div>
+        </div>`;
+    }
+
+    $('of_container').innerHTML = html || '<div style="color:var(--mute);padding:20px;">No order flow data.</div>';
+  } catch (e) {
+    if (!isSilent) {
+      $('of_container').innerHTML = `<div style="color:var(--danger);padding:20px;">Error: ${esc(e.message)}</div>`;
+    }
+  } finally {
+    ofBusy = false;
+  }
 }
 
 async function sendMorningBrief() {
@@ -805,7 +1098,7 @@ async function loadNiftyTop20(isSilent = false) {
   btn.disabled = true;
   btn.textContent = isSilent ? "⏳ Auto-updating..." : "⏳ Loading 20 Stocks...";
   if (!isSilent) {
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">लाइव डेटा और EMA-20 लोड हो रहा है (पहली बार 8-10 सेकंड लग सकते हैं)...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">लाइव डेटा, EMA-20 और ADX(14) लोड हो रहा है...</td></tr>';
   }
 
   try {
@@ -828,19 +1121,14 @@ async function loadNiftyTop20(isSilent = false) {
 
     for (const s of (d.stocks || [])) {
       let badge = '';
-      if (s.trend === "UPTREND") {
-        upCount++;
-        badge = '<span class="tag tag-safe">🟢 UPTREND</span>';
-      } else if (s.trend === "DOWNTREND") {
-        downCount++;
-        badge = '<span class="tag tag-hot">🔴 DOWNTREND</span>';
-      } else {
-        sideCount++;
-        badge = '<span class="tag tag-warn">🟡 SIDEWAYS</span>';
-      }
+      if (s.trend === "UPTREND") { upCount++; badge = '<span class="tag tag-safe">🟢 UPTREND</span>'; }
+      else if (s.trend === "DOWNTREND") { downCount++; badge = '<span class="tag tag-hot">🔴 DOWNTREND</span>'; }
+      else { sideCount++; badge = '<span class="tag tag-warn">🟡 SIDEWAYS</span>'; }
 
       const chgColor = s.change_pct >= 0 ? "var(--ok)" : "var(--danger)";
       const chgSign = s.change_pct > 0 ? "+" : "";
+      const adxVal = s.adx14 != null ? Number(s.adx14) : 20;
+      const adxColor = adxVal >= 25 ? "var(--ok)" : (adxVal < 20 ? "var(--warn)" : "var(--mute)");
 
       rowsHtml += `
         <tr>
@@ -848,9 +1136,10 @@ async function loadNiftyTop20(isSilent = false) {
           <td>₹${s.ltp.toFixed(2)}</td>
           <td style="color:${chgColor};font-weight:700;">${chgSign}${s.change_pct.toFixed(2)}%</td>
           <td style="color:var(--mute);">₹${s.ema20.toFixed(2)}</td>
+          <td style="color:${adxColor};font-weight:700;">${adxVal.toFixed(1)}</td>
           <td>${badge}</td>
           <td>
-            <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="openTop20Chart('${esc(s.symbol)}')">📊 Chart</button>
+            <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="openChartInBox('top20_chart_box', 'top20_tv_inner', '${esc(s.symbol)}', '15')">📊 Chart</button>
           </td>
         </tr>`;
     }
@@ -861,10 +1150,10 @@ async function loadNiftyTop20(isSilent = false) {
       <div class="breadth-pill" style="border-color:rgba(245,166,35,0.4);color:var(--warn);">🟡 Sideways: ${sideCount} / 20</div>
     `;
 
-    tbody.innerHTML = rowsHtml || '<tr><td colspan="6" style="text-align:center;padding:20px;">No stock data returned.</td></tr>';
+    tbody.innerHTML = rowsHtml || '<tr><td colspan="7" style="text-align:center;padding:20px;">No stock data returned.</td></tr>';
   } catch (e) {
     if (!isSilent) {
-      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
     }
   } finally {
     isRefreshingTab = false;
@@ -873,8 +1162,8 @@ async function loadNiftyTop20(isSilent = false) {
   }
 }
 
-function openTop20Chart(symbol) {
-  const wrap = $('top20_chart_box');
+function openChartInBox(wrapId, innerId, symbol, interval) {
+  const wrap = $(wrapId);
   const tvSym = getTvWidgetSymbol(symbol);
   const extUrl = getTvExternalUrl(symbol);
   wrap.style.display = "block";
@@ -883,22 +1172,22 @@ function openTop20Chart(symbol) {
       <span><b>${esc(symbol)}</b> <span style="color:var(--mute);">(${esc(tvSym)})</span></span>
       <div style="display:flex;gap:10px;align-items:center;">
         <a href="${extUrl}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none;font-weight:600;">↗ Open NSE/MCX Chart</a>
-        <button class="btn btn-outline" style="padding:3px 8px;font-size:11px;" onclick="$('top20_chart_box').style.display='none'">✕ Close</button>
+        <button class="btn btn-outline" style="padding:3px 8px;font-size:11px;" onclick="$('${wrapId}').style.display='none'">✕ Close</button>
       </div>
     </div>
-    <div id="top20_tv_inner" style="height:360px;"></div>
+    <div id="${innerId}" style="height:360px;"></div>
   `;
   new TradingView.widget({
     "autosize": true,
     "symbol": tvSym,
-    "interval": "15",
+    "interval": interval,
     "timezone": "Asia/Kolkata",
     "theme": "dark",
     "style": "1",
     "locale": "in",
     "enable_publishing": false,
     "hide_top_toolbar": false,
-    "container_id": "top20_tv_inner"
+    "container_id": innerId
   });
   wrap.scrollIntoView({ behavior: "smooth" });
 }
@@ -963,7 +1252,7 @@ async function loadStockSignals(isSilent = false) {
   btn.disabled = true;
   btn.textContent = isSilent ? "⏳ Auto-scanning..." : "⏳ Scanning...";
   if (!isSilent) {
-    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">कैंडल्स, Volume Ratio, ATR(14) और Bull vs Bear Verdict निकाले जा रहे हैं...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">कैंडल्स, VWAP, ADX(14) और Bull vs Bear Verdict निकाले जा रहे हैं...</td></tr>';
   }
 
   try {
@@ -1010,28 +1299,26 @@ async function loadStockSignals(isSilent = false) {
       const exchTag = s.exchange === "MCX" ? '<span style="font-size:10px;color:var(--warn);margin-left:4px;">[MCX]</span>' : '';
       const closeTxt = s.close != null ? `₹${Number(s.close).toFixed(2)}` : "-";
       const emaTxt = s.ema20 != null ? `₹${Number(s.ema20).toFixed(2)}` : "-";
+      const vwapTxt = s.vwap != null ? `₹${Number(s.vwap).toFixed(2)} <span style="font-size:10px;color:${s.vwap_side === 'ABOVE VWAP' ? 'var(--ok)' : 'var(--danger)'};">(${s.vwap_side === 'ABOVE VWAP' ? '▲' : '▼'})</span>` : "-";
+      const adxTxt = s.adx14 != null ? `${Number(s.adx14).toFixed(1)} <span style="font-size:10px;color:${s.regime === 'TRENDING' ? 'var(--ok)' : 'var(--warn)'};">[${esc(s.regime || '')}]</span>` : "-";
       const volVal = s.vol_ratio != null ? Number(s.vol_ratio) : null;
       const volColor = volVal != null && volVal >= 1.2 ? "var(--ok)" : "var(--mute)";
       const volTxt = volVal != null ? `${volVal.toFixed(2)}x` : "-";
-      const atrTxt = s.atr14 != null ? `₹${Number(s.atr14).toFixed(2)}` : "-";
       const slTxt = s.trailing_sl != null ? `₹${Number(s.trailing_sl).toFixed(2)}` : "-";
       const tgtTxt = s.target_2r != null ? `₹${Number(s.target_2r).toFixed(2)}` : "-";
-      const timeStatus = s.candle_end_ist
-        ? `${esc(s.candle_end_ist.split('T')[1] || s.candle_end_ist)} (${esc(s.status || 'OK')})`
-        : esc(s.status || '-');
 
       rowsHtml += `
         <tr>
           <td style="font-weight:700;color:var(--ink);">${esc(s.symbol)}${exchTag}</td>
           <td>${sigBadge}</td>
           <td>${closeTxt} <span style="color:var(--mute);font-size:11px;">/ ${emaTxt}</span></td>
+          <td>${vwapTxt}</td>
+          <td>${adxTxt}</td>
           <td style="color:${volColor};font-weight:700;">${volTxt}</td>
-          <td>${atrTxt}</td>
           <td style="color:var(--danger);font-weight:700;">${slTxt}</td>
           <td style="color:var(--ok);font-weight:700;">${tgtTxt}</td>
-          <td style="color:var(--mute);font-size:12px;">${timeStatus}</td>
           <td>
-            <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="openSignalChart('${esc(s.symbol)}')">📊 Chart</button>
+            <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="openChartInBox('sig_chart_box', 'sig_tv_inner', '${esc(s.symbol)}', '${interval}')">📊 Chart</button>
           </td>
         </tr>`;
     }
@@ -1055,38 +1342,7 @@ async function loadStockSignals(isSilent = false) {
   }
 }
 
-function openSignalChart(symbol) {
-  const wrap = $('sig_chart_box');
-  const tvInterval = $('sig_interval').value || "5";
-  const tvSym = getTvWidgetSymbol(symbol);
-  const extUrl = getTvExternalUrl(symbol);
-  wrap.style.display = "block";
-  wrap.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:var(--card);border-bottom:1px solid var(--border);font-size:12px;">
-      <span><b>${esc(symbol)}</b> — ${tvInterval}m <span style="color:var(--mute);">(${esc(tvSym)})</span></span>
-      <div style="display:flex;gap:10px;align-items:center;">
-        <a href="${extUrl}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none;font-weight:600;">↗ Open NSE/MCX Chart</a>
-        <button class="btn btn-outline" style="padding:3px 8px;font-size:11px;" onclick="$('sig_chart_box').style.display='none'">✕ Close</button>
-      </div>
-    </div>
-    <div id="sig_tv_inner" style="height:360px;"></div>
-  `;
-  new TradingView.widget({
-    "autosize": true,
-    "symbol": tvSym,
-    "interval": tvInterval,
-    "timezone": "Asia/Kolkata",
-    "theme": "dark",
-    "style": "1",
-    "locale": "in",
-    "enable_publishing": false,
-    "hide_top_toolbar": false,
-    "container_id": "sig_tv_inner"
-  });
-  wrap.scrollIntoView({ behavior: "smooth" });
-}
-
-// Custom 15-Minute Strategy Scanner (RSI 14 + EMA 25 + Open=Low/High)
+// Custom 15-Minute Strategy Scanner
 async function loadCustomStrategy(isSilent = false) {
   if (isRefreshingTab) return;
   const syms = $('cust_syms').value.trim();
@@ -1102,7 +1358,7 @@ async function loadCustomStrategy(isSilent = false) {
   btn.disabled = true;
   btn.textContent = isSilent ? "⏳ Auto-scanning..." : "⏳ Scanning...";
   if (!isSilent) {
-    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">15-मिनट कैंडल्स में RSI(14), EMA(25) और Open=Low/High चेक किया जा रहा है...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">15-मिनट कैंडल्स में RSI(14), EMA(25), VWAP और Open=Low/High चेक किया जा रहा है...</td></tr>';
   }
 
   try {
@@ -1158,9 +1414,11 @@ async function loadCustomStrategy(isSilent = false) {
       if (s.open_relation === "OPEN=LOW") olBadge = '<span class="tag tag-safe">OPEN = LOW</span>';
       else if (s.open_relation === "OPEN=HIGH") olBadge = '<span class="tag tag-hot">OPEN = HIGH</span>';
 
+      const vwapAdxTxt = s.vwap != null
+        ? `₹${Number(s.vwap).toFixed(1)} <span style="font-size:10px;color:var(--mute);">| ADX:${s.adx14 || '-'}</span>`
+        : "-";
       const slTxt = s.trailing_sl != null ? `₹${Number(s.trailing_sl).toFixed(2)}` : "-";
       const tgtTxt = s.target_2r != null ? `₹${Number(s.target_2r).toFixed(2)}` : "-";
-      const timeTxt = s.candle_end_ist ? esc(s.candle_end_ist.split('T')[1] || s.candle_end_ist) : esc(s.status || '-');
 
       rowsHtml += `
         <tr>
@@ -1169,11 +1427,11 @@ async function loadCustomStrategy(isSilent = false) {
           <td style="color:${rsiColor};font-weight:700;">${rsiTxt}</td>
           <td>${closeTxt} <span style="color:var(--mute);font-size:11px;">/ ${emaTxt}</span></td>
           <td>${olBadge}</td>
+          <td>${vwapAdxTxt}</td>
           <td style="color:var(--danger);font-weight:700;">${slTxt}</td>
           <td style="color:var(--ok);font-weight:700;">${tgtTxt}</td>
-          <td style="color:var(--mute);font-size:12px;">${timeTxt}</td>
           <td>
-            <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="openCustomChart('${esc(s.symbol)}')">📊 Chart</button>
+            <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="openChartInBox('cust_chart_box', 'cust_tv_inner', '${esc(s.symbol)}', '15')">📊 Chart</button>
           </td>
         </tr>`;
     }
@@ -1197,34 +1455,97 @@ async function loadCustomStrategy(isSilent = false) {
   }
 }
 
-function openCustomChart(symbol) {
-  const wrap = $('cust_chart_box');
-  const tvSym = getTvWidgetSymbol(symbol);
-  const extUrl = getTvExternalUrl(symbol);
-  wrap.style.display = "block";
-  wrap.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:var(--card);border-bottom:1px solid var(--border);font-size:12px;">
-      <span><b>${esc(symbol)}</b> — 15m Strategy <span style="color:var(--mute);">(${esc(tvSym)})</span></span>
-      <div style="display:flex;gap:10px;align-items:center;">
-        <a href="${extUrl}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none;font-weight:600;">↗ Open NSE/MCX Chart</a>
-        <button class="btn btn-outline" style="padding:3px 8px;font-size:11px;" onclick="$('cust_chart_box').style.display='none'">✕ Close</button>
-      </div>
-    </div>
-    <div id="cust_tv_inner" style="height:360px;"></div>
-  `;
-  new TradingView.widget({
-    "autosize": true,
-    "symbol": tvSym,
-    "interval": "15",
-    "timezone": "Asia/Kolkata",
-    "theme": "dark",
-    "style": "1",
-    "locale": "in",
-    "enable_publishing": false,
-    "hide_top_toolbar": false,
-    "container_id": "cust_tv_inner"
-  });
-  wrap.scrollIntoView({ behavior: "smooth" });
+// Pro Setups Scanner
+async function loadProStrategies(isSilent = false) {
+  if (isRefreshingTab) return;
+  const syms = $('pro_syms').value.trim();
+  if (!syms) return;
+
+  isRefreshingTab = true;
+  const btn = $('btn_pro');
+  const orbBody = $('orb_body');
+  const swingBody = $('swing_body');
+
+  btn.disabled = true;
+  btn.textContent = "⏳ Scanning Pro Setups...";
+  if (!isSilent) {
+    orbBody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">15m ORB + VWAP डेटा लोड हो रहा है...</td></tr>';
+    swingBody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">Daily 200-EMA, RSI और NR7 डेटा लोड हो रहा है...</td></tr>';
+  }
+
+  try {
+    const r = await fetch(`/api/pro-strategies?symbols=${encodeURIComponent(syms)}`, {
+      headers: { "x-key": key }
+    });
+    if (r.status === 401) {
+      isRefreshingTab = false;
+      key = prompt("App Password:") || "";
+      localStorage.setItem("key", key);
+      btn.disabled = false;
+      btn.textContent = "🚀 Scan Pro Setups";
+      return loadProStrategies(false);
+    }
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "Failed to fetch pro setups");
+
+    let orbHtml = '';
+    for (const o of (d.orb_vwap || [])) {
+      let badge = '<span class="tag tag-warn">🟡 WAIT</span>';
+      if (o.signal === "BUY") badge = '<span class="tag tag-safe">🟢 ORB BUY</span>';
+      else if (o.signal === "SELL") badge = '<span class="tag tag-hot">🔴 ORB SELL</span>';
+      else if (o.signal === "BULLISH_HOLD") badge = '<span class="tag tag-blue">▲ ABOVE ORH</span>';
+      else if (o.signal === "BEARISH_HOLD") badge = '<span class="tag tag-blue">▼ BELOW ORL</span>';
+
+      const exchTag = o.exchange === "MCX" ? '<span style="font-size:10px;color:var(--warn);margin-left:4px;">[MCX]</span>' : '';
+      const cmpTxt = o.close != null ? `₹${Number(o.close).toFixed(2)}` : "-";
+      const rangeTxt = (o.orh != null && o.orl != null) ? `₹${o.orh} / ₹${o.orl}` : "-";
+      const vwapTxt = o.vwap != null ? `₹${Number(o.vwap).toFixed(2)}` : "-";
+      const volTxt = o.vol_ratio != null ? `${Number(o.vol_ratio).toFixed(2)}x` : "-";
+      const slTxt = o.trailing_sl != null ? `₹${Number(o.trailing_sl).toFixed(2)}` : "-";
+      const tgtTxt = o.target_2r != null ? `₹${Number(o.target_2r).toFixed(2)}` : "-";
+
+      orbHtml += `
+        <tr>
+          <td style="font-weight:700;color:var(--ink);">${esc(o.symbol)}${exchTag}</td>
+          <td>${badge}</td>
+          <td>${cmpTxt}</td>
+          <td>${rangeTxt}</td>
+          <td>${vwapTxt}</td>
+          <td>${volTxt}</td>
+          <td style="color:var(--danger);font-weight:700;">${slTxt}</td>
+          <td style="color:var(--ok);font-weight:700;">${tgtTxt}</td>
+          <td><button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="openChartInBox('pro_chart_box', 'pro_tv_inner', '${esc(o.symbol)}', '15')">📊 Chart</button></td>
+        </tr>`;
+    }
+    orbBody.innerHTML = orbHtml || '<tr><td colspan="9" style="text-align:center;padding:20px;">No ORB data.</td></tr>';
+
+    let swingHtml = '';
+    for (const sw of (d.swing_nr7 || [])) {
+      const exchTag = sw.exchange === "MCX" ? '<span style="font-size:10px;color:var(--warn);margin-left:4px;">[MCX]</span>' : '';
+      const tagsHtml = (sw.setup_tags && sw.setup_tags.length)
+        ? sw.setup_tags.map(t => `<span class="tag tag-safe" style="margin-right:4px;">${esc(t)}</span>`).join("")
+        : '<span style="color:var(--mute);font-size:11.5px;">No Active Squeeze/Pullback</span>';
+
+      swingHtml += `
+        <tr>
+          <td style="font-weight:700;color:var(--ink);">${esc(sw.symbol)}${exchTag}</td>
+          <td>${tagsHtml}</td>
+          <td>₹${Number(sw.close || 0).toFixed(2)}</td>
+          <td style="color:var(--mute);">₹${Number(sw.ema200 || 0).toFixed(2)}</td>
+          <td style="font-weight:700;">${Number(sw.rsi14 || 50).toFixed(1)}</td>
+          <td>${Number(sw.adx14 || 20).toFixed(1)}</td>
+          <td>₹${sw.prev_high} / ₹${sw.prev_low}</td>
+          <td><button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="openChartInBox('pro_chart_box', 'pro_tv_inner', '${esc(sw.symbol)}', 'D')">📊 Daily</button></td>
+        </tr>`;
+    }
+    swingBody.innerHTML = swingHtml || '<tr><td colspan="8" style="text-align:center;padding:20px;">No Daily data.</td></tr>';
+  } catch (e) {
+    orbBody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
+  } finally {
+    isRefreshingTab = false;
+    btn.disabled = false;
+    btn.textContent = "🚀 Scan Pro Setups";
+  }
 }
 
 // 15-Minute Historical Signal Report
@@ -1265,31 +1586,18 @@ async function loadSignalHistory() {
       const events = stock.history || [];
       for (const ev of events) {
         let outBadge = '';
-        if (ev.outcome === "HIT") {
-          hitCount++;
-          outBadge = '<span class="tag tag-safe">🟢 HIT</span>';
-        } else if (ev.outcome === "MISS") {
-          missCount++;
-          outBadge = '<span class="tag tag-hot">🔴 MISS</span>';
-        } else {
-          pendCount++;
-          outBadge = '<span class="tag tag-warn">🟡 PENDING</span>';
-        }
+        if (ev.outcome === "HIT") { hitCount++; outBadge = '<span class="tag tag-safe">🟢 HIT</span>'; }
+        else if (ev.outcome === "MISS") { missCount++; outBadge = '<span class="tag tag-hot">🔴 MISS</span>'; }
+        else { pendCount++; outBadge = '<span class="tag tag-warn">🟡 PENDING</span>'; }
 
-        const sigBadge = ev.signal === "BUY"
-          ? '<span class="tag tag-safe">BUY</span>'
-          : '<span class="tag tag-hot">SELL</span>';
+        const sigBadge = ev.signal === "BUY" ? '<span class="tag tag-safe">BUY</span>' : '<span class="tag tag-hot">SELL</span>';
         const timeOnly = ev.candle_end_ist ? (ev.candle_end_ist.split('T')[1] || ev.candle_end_ist) : '-';
         const nextCloseTxt = ev.next_close != null ? `₹${Number(ev.next_close).toFixed(2)}` : '-';
 
         lastHistoryRows.push({
-          symbol: stock.symbol,
-          trade_date: ev.trade_date,
-          candle_end_ist: timeOnly,
-          signal: ev.signal,
-          event_close: Number(ev.event_close).toFixed(2),
-          next_close: ev.next_close != null ? Number(ev.next_close).toFixed(2) : "",
-          outcome: ev.outcome
+          symbol: stock.symbol, trade_date: ev.trade_date, candle_end_ist: timeOnly,
+          signal: ev.signal, event_close: Number(ev.event_close).toFixed(2),
+          next_close: ev.next_close != null ? Number(ev.next_close).toFixed(2) : "", outcome: ev.outcome
         });
 
         rowsHtml += `
@@ -1332,13 +1640,8 @@ function exportHistoryCSV() {
 
   for (const row of lastHistoryRows) {
     const line = [
-      row.symbol,
-      row.trade_date,
-      row.candle_end_ist,
-      row.signal,
-      row.event_close,
-      row.next_close,
-      row.outcome
+      row.symbol, row.trade_date, row.candle_end_ist, row.signal,
+      row.event_close, row.next_close, row.outcome
     ].map(val => `"${String(val ?? "").replace(/"/g, '""')}"`).join(",");
     csvLines.push(line);
   }
@@ -1412,10 +1715,33 @@ function card(p, sym) {
 function render(d) {
   let cardsHtml = '';
   let newsHtml = '';
+  let icHtml = '';
 
   for (const s of d.results) {
     if (s.headlines && s.headlines.length && !newsHtml) {
       newsHtml = `<div class="news-ticker"><b>Latest News Catalyst:</b> ${esc(s.headlines[0])}</div>`;
+    }
+    if (s.iron_condor) {
+      const ic = s.iron_condor;
+      const regimeTag = ic.sideways_ideal
+        ? `<span class="tag tag-safe">🟢 ADX ${ic.adx14} — IDEAL SIDEWAYS CONDOR</span>`
+        : `<span class="tag tag-warn">⚠️ ADX ${ic.adx14} — TRENDING (USE HEDGED CONDOR)</span>`;
+      icHtml += `
+        <div class="ic-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+            <span style="font-weight:800;font-size:14px;font-family:var(--font-mono);">🦅 ${esc(ic.symbol)} Iron Condor (${esc(ic.expiry)})</span>
+            ${regimeTag}
+          </div>
+          <div style="font-size:12px;font-family:var(--font-mono);color:var(--ink);margin-bottom:6px;">
+            <div>🔴 SELL: ${esc(ic.sell_ce)} &nbsp;+&nbsp; ${esc(ic.sell_pe)}</div>
+            <div style="color:var(--mute);">🛡️ HEDGE: BUY ${esc(ic.buy_ce)} &nbsp;+&nbsp; ${esc(ic.buy_pe)}</div>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;font-family:var(--font-mono);border-top:1px solid rgba(255,255,255,0.08);padding-top:6px;">
+            <span style="color:var(--ok);">Net Credit: ₹${ic.net_ic_credit_lot}</span>
+            <span style="color:var(--danger);">Max Risk: ₹${ic.max_ic_loss_lot}</span>
+            <span style="color:var(--mute);">BE: ${esc(ic.breakeven_range)}</span>
+          </div>
+        </div>`;
     }
     if (s.picks) {
       for (const p of s.picks) cardsHtml += card(p, s.symbol);
@@ -1423,6 +1749,7 @@ function render(d) {
   }
 
   $('news_container').innerHTML = newsHtml;
+  $('ic_container').innerHTML = icHtml;
   $('out').innerHTML = cardsHtml || '<div style="color:var(--mute);padding:20px;">No optimal criteria picks matched right now.</div>';
 }
 
@@ -1468,6 +1795,7 @@ async function auto(refresh) {
     const r = await fetch("/api/auto" + (refresh ? "?refresh=true" : ""), { headers: { "x-key": key } });
     if (r.status === 401) { key = prompt("App Password:") || ""; localStorage.setItem("key", key); return auto(refresh); }
     const d = await r.json();
+    $('ic_container').innerHTML = '';
     let cardsHtml = '';
     for (const p of d.picks) cardsHtml += card(p, p.symbol);
     $('out').innerHTML = cardsHtml || '<div style="color:var(--mute);padding:20px;">Auto-sweep complete. No strikes triggered.</div>';
