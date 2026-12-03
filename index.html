@@ -156,9 +156,9 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
   padding: 10px 14px; margin-bottom: 16px; font-size: 12.5px; color: var(--mute);
 }
 .news-ticker b { color: var(--ink); }
-.tv-frame-wrap { height: 360px; border-radius: 8px; overflow: hidden; margin-top: 10px; display: none; border: 1px solid var(--border); }
+.tv-frame-wrap { height: 400px; border-radius: 10px; overflow: hidden; margin-top: 12px; display: none; border: 1px solid var(--border-light); background: var(--panel); }
 
-/* AI Verdict Card */
+/* AI Verdict & Morning Brief Card */
 .ai-verdict-box {
   background: linear-gradient(135deg, rgba(56, 97, 251, 0.12), rgba(121, 40, 202, 0.12));
   border: 1px solid rgba(56, 97, 251, 0.45);
@@ -369,8 +369,14 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
           <span id="top20_time" style="color:var(--accent);font-family:var(--font-mono);margin-left:6px;"></span>
         </p>
       </div>
-      <button class="btn" id="btn_top20" onclick="loadNiftyTop20(false)">🔄 Refresh Top 20</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn" id="btn_top20" onclick="loadNiftyTop20(false)">🔄 Refresh Top 20</button>
+        <button class="btn btn-outline" id="btn_morning_brief" onclick="sendMorningBrief()">☀️ Send Morning Brief</button>
+      </div>
     </div>
+
+    <!-- Morning Brief Preview Box -->
+    <div id="morning_brief_box" class="ai-verdict-box"></div>
 
     <div id="top20_breadth" class="breadth-bar"></div>
 
@@ -411,6 +417,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
         </select>
       </div>
       <button class="btn btn-success" id="btn_sig" onclick="loadStockSignals(false)">⚡ Scan Signals</button>
+      <button class="btn btn-outline" id="btn_test_ai" onclick="testAiAlert()">🧪 Test AI Alert</button>
     </div>
 
     <div style="font-size:12px;color:var(--mute);margin-bottom:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
@@ -596,6 +603,88 @@ setInterval(() => {
   }
 }, 60000);
 
+// TradingView Free Widget ke liye sahi BSE / Index symbol mapper
+function getTvWidgetSymbol(rawSym) {
+  const sym = String(rawSym || "").trim().toUpperCase();
+  if (sym === "NIFTY" || sym === "NIFTY50") return "BSE:SENSEX";
+  if (sym === "BANKNIFTY") return "BSE:BANKEX";
+
+  const bseMap = {
+    "M&M": "BSE:M_M",
+    "BAJAJ-AUTO": "BSE:BAJAJ_AUTO",
+    "TATAMOTORS": "BSE:TATAMOTORS",
+    "ADANIENT": "BSE:ADANIENT",
+    "BHARTIARTL": "BSE:BHARTIARTL",
+    "HINDUNILVR": "BSE:HINDUNILVR",
+    "SUNPHARMA": "BSE:SUNPHARMA",
+    "BAJFINANCE": "BSE:BAJFINANCE",
+    "KOTAKBANK": "BSE:KOTAKBANK",
+    "ICICIBANK": "BSE:ICICIBANK",
+    "AXISBANK": "BSE:AXISBANK",
+    "HDFCBANK": "BSE:HDFCBANK",
+    "RELIANCE": "BSE:RELIANCE",
+    "INFY": "BSE:INFY",
+    "TCS": "BSE:TCS",
+    "SBIN": "BSE:SBIN",
+    "LT": "BSE:LT",
+    "ITC": "BSE:ITC",
+    "MARUTI": "BSE:MARUTI",
+    "TITAN": "BSE:TITAN",
+    "ONGC": "BSE:ONGC",
+    "HCLTECH": "BSE:HCLTECH",
+    "LICI": "BSE:LICI"
+  };
+
+  if (bseMap[sym]) return bseMap[sym];
+  return "BSE:" + sym.replace(/[^A-Z0-9]/g, "_");
+}
+
+function getTvExternalUrl(rawSym) {
+  const sym = String(rawSym || "").trim().toUpperCase();
+  if (sym === "NIFTY" || sym === "NIFTY50") return "https://in.tradingview.com/chart/?symbol=NSE%3ANIFTY";
+  if (sym === "BANKNIFTY") return "https://in.tradingview.com/chart/?symbol=NSE%3ABANKNIFTY";
+  return `https://in.tradingview.com/chart/?symbol=NSE%3A${encodeURIComponent(sym)}`;
+}
+
+// Send Morning Brief manually & show preview
+async function sendMorningBrief() {
+  const btn = $('btn_morning_brief');
+  const box = $('morning_brief_box');
+  btn.disabled = true;
+  btn.textContent = "⏳ Generating Brief...";
+
+  try {
+    const r = await fetch("/api/test-morning-brief", { headers: { "x-key": key } });
+    if (r.status === 401) {
+      key = prompt("App Password:") || "";
+      localStorage.setItem("key", key);
+      btn.disabled = false;
+      btn.textContent = "☀️ Send Morning Brief";
+      return sendMorningBrief();
+    }
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "Morning brief failed");
+
+    const tgBadge = d.sent ? "✅ Sent to Telegram" : "⚠️ Telegram Keys Missing";
+    const headlinesList = (d.headlines || []).map(h => `• ${esc(h)}`).join("<br>") || "• No major headlines.";
+
+    box.style.display = "block";
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+        <span style="font-weight:700;color:var(--warn);font-size:13.5px;">☀️ Morning Market Brief — ${esc(d.date || '')}</span>
+        <span style="font-size:11.5px;font-family:var(--font-mono);color:var(--ok);">${tgBadge}</span>
+      </div>
+      <div style="font-size:12px;color:var(--mute);margin-bottom:8px;">${headlinesList}</div>
+      <div style="font-size:12.5px;color:var(--ink);white-space:pre-line;border-top:1px solid rgba(255,255,255,0.08);padding-top:8px;">${esc(d.ai_summary || '')}</div>
+    `;
+  } catch (e) {
+    alert("Morning Brief Error: " + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "☀️ Send Morning Brief";
+  }
+}
+
 // NIFTY Top 20 Trend Tracker Logic
 async function loadNiftyTop20(isSilent = false) {
   if (isRefreshingTab) return;
@@ -676,11 +765,22 @@ async function loadNiftyTop20(isSilent = false) {
 
 function openTop20Chart(symbol) {
   const wrap = $('top20_chart_box');
+  const tvSym = getTvWidgetSymbol(symbol);
+  const extUrl = getTvExternalUrl(symbol);
   wrap.style.display = "block";
-  wrap.innerHTML = "";
+  wrap.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:var(--card);border-bottom:1px solid var(--border);font-size:12px;">
+      <span><b>${esc(symbol)}</b> <span style="color:var(--mute);">(${esc(tvSym)})</span></span>
+      <div style="display:flex;gap:10px;align-items:center;">
+        <a href="${extUrl}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none;font-weight:600;">↗ Open NSE Chart</a>
+        <button class="btn btn-outline" style="padding:3px 8px;font-size:11px;" onclick="$('top20_chart_box').style.display='none'">✕ Close</button>
+      </div>
+    </div>
+    <div id="top20_tv_inner" style="height:360px;"></div>
+  `;
   new TradingView.widget({
     "autosize": true,
-    "symbol": "NSE:" + symbol,
+    "symbol": tvSym,
     "interval": "15",
     "timezone": "Asia/Kolkata",
     "theme": "dark",
@@ -688,9 +788,51 @@ function openTop20Chart(symbol) {
     "locale": "in",
     "enable_publishing": false,
     "hide_top_toolbar": false,
-    "container_id": "top20_chart_box"
+    "container_id": "top20_tv_inner"
   });
   wrap.scrollIntoView({ behavior: "smooth" });
+}
+
+// Test AI Reasoning + Telegram Alert without waiting for live market
+async function testAiAlert() {
+  const btn = $('btn_test_ai');
+  const aiBox = $('ai_verdict_box');
+  const firstSym = ($('sig_syms').value.split(',')[0] || 'RELIANCE').trim().toUpperCase();
+
+  btn.disabled = true;
+  btn.textContent = "⏳ Testing AI + Telegram...";
+
+  try {
+    const r = await fetch(`/api/test-ai-alert?symbol=${encodeURIComponent(firstSym)}`, {
+      headers: { "x-key": key }
+    });
+    if (r.status === 401) {
+      key = prompt("App Password:") || "";
+      localStorage.setItem("key", key);
+      btn.disabled = false;
+      btn.textContent = "🧪 Test AI Alert";
+      return testAiAlert();
+    }
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "Test failed");
+
+    const gemStatus = d.gemini_configured ? "✅ Gemini OK" : "⚠️ Gemini Key Missing";
+    const tgStatus = d.telegram_configured ? "✅ Telegram Sent" : "⚠️ Telegram Keys Missing";
+
+    aiBox.style.display = "block";
+    aiBox.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
+        <span style="font-weight:700;color:var(--accent);font-size:13px;">🧪 Test AI Verdict — ${esc(d.symbol)}</span>
+        <span style="font-size:11.5px;font-family:var(--font-mono);color:var(--ok);">${gemStatus} | ${tgStatus}</span>
+      </div>
+      <div style="font-size:12.5px;color:var(--ink);white-space:pre-line;">${esc(d.ai_verdict || '')}</div>
+    `;
+  } catch (e) {
+    alert("Test AI Alert Error: " + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "🧪 Test AI Alert";
+  }
 }
 
 // Intraday Stock Signals Logic (/api/stock-signals + AI Reasoning Verdict)
@@ -803,11 +945,22 @@ async function loadStockSignals(isSilent = false) {
 function openSignalChart(symbol) {
   const wrap = $('sig_chart_box');
   const tvInterval = $('sig_interval').value || "5";
+  const tvSym = getTvWidgetSymbol(symbol);
+  const extUrl = getTvExternalUrl(symbol);
   wrap.style.display = "block";
-  wrap.innerHTML = "";
+  wrap.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:var(--card);border-bottom:1px solid var(--border);font-size:12px;">
+      <span><b>${esc(symbol)}</b> — ${tvInterval}m <span style="color:var(--mute);">(${esc(tvSym)})</span></span>
+      <div style="display:flex;gap:10px;align-items:center;">
+        <a href="${extUrl}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none;font-weight:600;">↗ Open NSE Chart</a>
+        <button class="btn btn-outline" style="padding:3px 8px;font-size:11px;" onclick="$('sig_chart_box').style.display='none'">✕ Close</button>
+      </div>
+    </div>
+    <div id="sig_tv_inner" style="height:360px;"></div>
+  `;
   new TradingView.widget({
     "autosize": true,
-    "symbol": "NSE:" + symbol,
+    "symbol": tvSym,
     "interval": tvInterval,
     "timezone": "Asia/Kolkata",
     "theme": "dark",
@@ -815,7 +968,7 @@ function openSignalChart(symbol) {
     "locale": "in",
     "enable_publishing": false,
     "hide_top_toolbar": false,
-    "container_id": "sig_chart_box"
+    "container_id": "sig_tv_inner"
   });
   wrap.scrollIntoView({ behavior: "smooth" });
 }
@@ -953,6 +1106,7 @@ function card(p, sym) {
   cardCounter++;
   const cId = "tv_chart_" + cardCounter;
   const pickData = JSON.stringify(p).replace(/"/g, '&quot;');
+  const extUrl = getTvExternalUrl(sym);
   
   let tags = [];
   if (p.ivr >= 50) tags.push('<span class="tag tag-hot">🔥 High IVR '+p.ivr+'%</span>');
@@ -993,10 +1147,11 @@ function card(p, sym) {
 
     <div style="display:flex;gap:8px;margin-top:4px;">
       <button class="btn btn-outline" style="flex:1;padding:7px;" onclick="toggleChart('${cId}', '${esc(sym)}')">📊 Chart</button>
+      <a href="${extUrl}" target="_blank" rel="noopener" class="btn btn-outline" style="padding:7px 10px;text-decoration:none;" title="Open NSE Chart on TradingView">↗</a>
       <button class="btn btn-success" style="flex:1;padding:7px;" onclick="botTradeNow(${pickData})">⚡ Bot Trade</button>
     </div>
 
-    <div id="${cId}" class="tv-frame-wrap"></div>
+    <div id="${cId}" class="tv-frame-wrap" style="height:340px;"></div>
   </div>`;
 }
 
@@ -1027,10 +1182,7 @@ function toggleChart(cId, symbol) {
   }
   el.style.display = "block";
   if (!activeCharts[cId]) {
-    let tvSym = "NSE:" + symbol;
-    if (symbol === "NIFTY") tvSym = "NSE:NIFTY50";
-    else if (symbol === "BANKNIFTY") tvSym = "NSE:BANKNIFTY";
-
+    const tvSym = getTvWidgetSymbol(symbol);
     new TradingView.widget({
       "autosize": true,
       "symbol": tvSym,
