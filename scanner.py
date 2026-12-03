@@ -1,4 +1,4 @@
-"""Option-selling & Intraday scanner (Angel One SmartAPI) supporting NSE Equities, NFO Options, MCX Commodities (FUTCOM), and Custom 15m RSI+EMA25 Strategy with TradingAgents-style Bull vs Bear + Risk Manager AI Verdict, Telegram Alerts, NIFTY Top 20 Tracker, 9:00 AM Morning Brief & 9:00 AM - 11:30 PM Auto-Scanner."""
+"""Option-selling & Intraday scanner (Angel One SmartAPI) supporting NSE Equities, NFO Options, MCX Commodities (FUTCOM), Custom 15m RSI+EMA25 Strategy, 15m ORB+VWAP, NR7 & 200-EMA Pullback, Iron Condor Combo Builder, Live Order Flow Depth, ADX/VWAP Regime Filter, Bull vs Bear + Risk Manager AI Verdict, Telegram Alerts & Auto-Scanner."""
 import os, time, threading, math, json, datetime as dt, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 import requests, pyotp
@@ -19,10 +19,8 @@ TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 
-# यदि Risk Manager किसी सिग्नल को AVOID/TRAP कहे, तो Telegram अलर्ट रोकें (Default: true)
 SKIP_AVOID_ALERTS = os.getenv("SKIP_AVOID_ALERTS", "true").lower() in ("1", "true", "yes")
 
-# Background Intraday Auto-Scanner Watchlist (NSE + MCX Commodities)
 AUTO_SIGNAL_WATCHLIST = [
     s.strip().upper()
     for s in os.getenv(
@@ -33,7 +31,6 @@ AUTO_SIGNAL_WATCHLIST = [
 ]
 AUTO_SIGNAL_INTERVAL = int(os.getenv("AUTO_SIGNAL_INTERVAL", "5"))
 
-# कस्टम 15-मिनट स्ट्रैटेजी बैकग्राउंड ऑटो-स्कैनर सेटिंग्स
 ENABLE_CUSTOM_15M_AUTO = os.getenv("ENABLE_CUSTOM_15M_AUTO", "true").lower() in ("1", "true", "yes")
 CUSTOM_15M_TOLERANCE = float(os.getenv("CUSTOM_15M_TOLERANCE", "0.0"))
 CUSTOM_15M_FIRST_ONLY = os.getenv("CUSTOM_15M_FIRST_ONLY", "false").lower() in ("1", "true", "yes")
@@ -64,8 +61,8 @@ _ai_verdict_cache = {}
 _sent_alerts = set()
 _last_brief_date = None
 _last_intraday_slot = None
+_orderflow_prev = {}
 
-# Bot State with Paper Trading, Trailing SL, Time Exit & Kill Switch
 _bot_lock = threading.Lock()
 _bot_state = {
     "enabled": False,
@@ -86,7 +83,6 @@ _bot_state = {
 
 
 def _call_gemini(prompt, max_tokens=220):
-    """Gemini API को कॉल करके साफ़ टेक्स्ट रिस्पॉन्स निकालें।"""
     if not GEMINI_API_KEY:
         return None
     url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
@@ -103,7 +99,6 @@ def _call_gemini(prompt, max_tokens=220):
 
 
 def get_ai_reasoning_verdict(symbol, interval, sig_data, headlines, exchange="NSE"):
-    """TradingAgents स्टाइल Multi-Agent Analysis: Bull Case vs Bear Case + Risk Manager Verdict."""
     if not GEMINI_API_KEY:
         return (
             "🐂 Bull Case: Technical setup detected.\n"
@@ -120,9 +115,13 @@ def get_ai_reasoning_verdict(symbol, interval, sig_data, headlines, exchange="NS
 
     extra_metrics = ""
     if "rsi14" in sig_data:
-        extra_metrics = f" | RSI14={sig_data.get('rsi14')} | EMA25={sig_data.get('ema25')} | Candle={sig_data.get('open_relation')}"
+        extra_metrics += f" | RSI14={sig_data.get('rsi14')} | EMA25={sig_data.get('ema25')} | Candle={sig_data.get('open_relation')}"
     else:
-        extra_metrics = f" | EMA20={sig_data.get('ema20')}"
+        extra_metrics += f" | EMA20={sig_data.get('ema20')}"
+    if sig_data.get("vwap"):
+        extra_metrics += f" | VWAP={sig_data.get('vwap')}"
+    if sig_data.get("adx14"):
+        extra_metrics += f" | ADX14={sig_data.get('adx14')} ({sig_data.get('regime')})"
 
     prompt = (
         f"You are a 3-agent trading committee (Bull Researcher, Bear Researcher, Risk Manager) analyzing "
@@ -155,7 +154,6 @@ def get_ai_reasoning_verdict(symbol, interval, sig_data, headlines, exchange="NS
 
 
 def _extract_risk_rating(ai_verdict):
-    """AI Verdict से HIGH, MEDIUM, या AVOID टैग निकालें।"""
     if not ai_verdict:
         return "MEDIUM"
     upper = ai_verdict.upper()
@@ -175,7 +173,6 @@ def _extract_risk_rating(ai_verdict):
 
 
 def send_telegram_raw(msg):
-    """Telegram पर कोई भी Markdown मैसेज भेजने का हेल्पर।"""
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
         return False
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
@@ -194,7 +191,6 @@ def send_telegram_raw(msg):
 
 
 def send_telegram_alert(symbol, interval, data, source="LIVE", exchange="NSE"):
-    """BUY या SELL सिग्नल आने पर Bull vs Bear + Risk Manager Verdict के साथ Telegram पर अलर्ट भेजें।"""
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
         return
     if data.get("signal") not in ("BUY", "SELL"):
@@ -203,7 +199,6 @@ def send_telegram_alert(symbol, interval, data, source="LIVE", exchange="NSE"):
     ai_note = data.get("ai_verdict") or ""
     risk_rating = data.get("risk_rating") or _extract_risk_rating(ai_note)
 
-    # यदि Risk Manager ने AVOID/TRAP कहा है और SKIP_AVOID_ALERTS चालू है, तो अलर्ट रोक दें
     if SKIP_AVOID_ALERTS and risk_rating == "AVOID" and source != "TEST":
         log_bot(f"🛡️ Trap Filtered ({symbol}): Risk Manager marked signal as AVOID. Telegram alert skipped.")
         return
@@ -225,11 +220,16 @@ def send_telegram_alert(symbol, interval, data, source="LIVE", exchange="NSE"):
     else:
         ind_line = f"💰 Close: `{data.get('close')}` | EMA20: `{data.get('ema20')}`\n"
 
+    regime_line = ""
+    if data.get("vwap") or data.get("adx14"):
+        regime_line = f"🧭 VWAP: `{data.get('vwap', 'N/A')}` | ADX(14): `{data.get('adx14', 'N/A')}` (`{data.get('regime', '')}`)\n"
+
     msg = (
         f"*{tag} ({exch_badge}) | {emoji}: {symbol} ({interval}m)*\n"
         f"🏅 *Rating:* `{rating_badge}`\n"
         f"🕒 Candle End: `{data.get('candle_end_ist')}`\n"
         f"{ind_line}"
+        f"{regime_line}"
         f"📊 Volume Ratio: `{data.get('vol_ratio', 'N/A')}x`\n"
         f"🛑 Trailing SL: `{data.get('trailing_sl')}`\n"
         f"🎯 Target (1:2): `{data.get('target_2r')}`\n\n"
@@ -351,6 +351,97 @@ def get_news_sentiment(symbol, exchange="NSE"):
     return res
 
 
+# ---- Shared Technical Indicator Helpers (RSI, EMA, ADX, VWAP) ----
+def _calc_wilder_rsi(closes, period=14):
+    if len(closes) <= period:
+        return None
+    deltas = [closes[i] - closes[i - 1] for i in range(1, len(closes))]
+    gains = [max(d, 0.0) for d in deltas]
+    losses = [abs(min(d, 0.0)) for d in deltas]
+
+    avg_gain = sum(gains[:period]) / period
+    avg_loss = sum(losses[:period]) / period
+
+    for i in range(period, len(deltas)):
+        avg_gain = ((avg_gain * (period - 1)) + gains[i]) / period
+        avg_loss = ((avg_loss * (period - 1)) + losses[i]) / period
+
+    if avg_loss == 0:
+        return 100.0
+    rs = avg_gain / avg_loss
+    return round(100.0 - (100.0 / (1.0 + rs)), 2)
+
+
+def _calc_ema_last(closes, period=25):
+    if len(closes) < period:
+        return None
+    k = 2.0 / (period + 1)
+    ema = sum(closes[:period]) / period
+    for price in closes[period:]:
+        ema = (price * k) + (ema * (1.0 - k))
+    return round(ema, 2)
+
+
+def _calc_adx14(highs, lows, closes, period=14):
+    n = len(closes)
+    if n < (period * 2) + 1:
+        return None
+    tr_list, plus_dm, minus_dm = [], [], []
+    for i in range(1, n):
+        up_move = highs[i] - highs[i - 1]
+        down_move = lows[i - 1] - lows[i]
+        plus_dm.append(up_move if (up_move > down_move and up_move > 0) else 0.0)
+        minus_dm.append(down_move if (down_move > up_move and down_move > 0) else 0.0)
+        tr = max(
+            highs[i] - lows[i],
+            abs(highs[i] - closes[i - 1]),
+            abs(lows[i] - closes[i - 1]),
+        )
+        tr_list.append(tr)
+
+    atr_s = sum(tr_list[:period])
+    p_dm_s = sum(plus_dm[:period])
+    m_dm_s = sum(minus_dm[:period])
+
+    dx_vals = []
+    for i in range(period, len(tr_list)):
+        if i > period:
+            atr_s = atr_s - (atr_s / period) + tr_list[i]
+            p_dm_s = p_dm_s - (p_dm_s / period) + plus_dm[i]
+            m_dm_s = m_dm_s - (m_dm_s / period) + minus_dm[i]
+        if atr_s <= 0:
+            continue
+        p_di = 100.0 * (p_dm_s / atr_s)
+        m_di = 100.0 * (m_dm_s / atr_s)
+        di_sum = p_di + m_di
+        dx = 100.0 * abs(p_di - m_di) / di_sum if di_sum > 0 else 0.0
+        dx_vals.append(dx)
+
+    if len(dx_vals) < period:
+        return None
+    adx = sum(dx_vals[:period]) / period
+    for dx in dx_vals[period:]:
+        adx = ((adx * (period - 1)) + dx) / period
+    return round(adx, 2)
+
+
+def _calc_intraday_vwap(closed_rows):
+    if not closed_rows:
+        return None
+    target_date = closed_rows[-1][0].date()
+    today_bars = [r for r in closed_rows if r[0].date() == target_date]
+    if not today_bars:
+        return None
+    cum_pv = 0.0
+    cum_vol = 0.0
+    for r in today_bars:
+        typical_price = (r[3] + r[4] + r[5]) / 3.0
+        vol = r[6] if r[6] > 0 else 1.0
+        cum_pv += typical_price * vol
+        cum_vol += vol
+    return round(cum_pv / cum_vol, 2) if cum_vol > 0 else None
+
+
 def get_technical_and_vol_stats(a, rows, sym):
     today = dt.date.today()
     if sym in _historical_cache and _historical_cache[sym]["date"] == today:
@@ -367,11 +458,16 @@ def get_technical_and_vol_stats(a, rows, sym):
         time.sleep(0.35)
         candles = res.get("data") or []
         if len(candles) >= 30:
+            highs = [float(c[2]) for c in candles]
+            lows = [float(c[3]) for c in candles]
             closes = [float(c[4]) for c in candles]
-            k = 2 / (20 + 1)
-            ema = sum(closes[:20]) / 20
-            for c in closes[20:]:
-                ema = (c * k) + (ema * (1 - k))
+            ema20 = _calc_ema_last(closes, 20) or 0.0
+            ema200 = _calc_ema_last(closes, 200) or 0.0
+            rsi14 = _calc_wilder_rsi(closes, 14) or 50.0
+            adx14 = _calc_adx14(highs, lows, closes, 14) or 20.0
+
+            ranges_7 = [highs[i] - lows[i] for i in range(-7, 0)]
+            is_nr7 = ranges_7[-1] == min(ranges_7)
 
             returns = []
             for i in range(1, len(closes)):
@@ -391,20 +487,33 @@ def get_technical_and_vol_stats(a, rows, sym):
             max_v = max(hv_series) if hv_series else 45.0
 
             _historical_cache[sym] = {
-                "date": today, "ema20": round(ema, 2),
-                "min_iv": min_v, "max_iv": max_v, "series": sorted(hv_series)
+                "date": today,
+                "ema20": ema20,
+                "ema200": ema200,
+                "rsi14": rsi14,
+                "adx14": adx14,
+                "is_nr7": is_nr7,
+                "prev_high": round(highs[-1], 2),
+                "prev_low": round(lows[-1], 2),
+                "last_close": round(closes[-1], 2),
+                "min_iv": min_v,
+                "max_iv": max_v,
+                "series": sorted(hv_series),
             }
             return _historical_cache[sym]
     except Exception:
         pass
 
-    fallback = {"date": today, "ema20": 0.0, "min_iv": 15.0, "max_iv": 45.0, "series": []}
+    fallback = {
+        "date": today, "ema20": 0.0, "ema200": 0.0, "rsi14": 50.0, "adx14": 20.0,
+        "is_nr7": False, "prev_high": 0.0, "prev_low": 0.0, "last_close": 0.0,
+        "min_iv": 15.0, "max_iv": 45.0, "series": []
+    }
     _historical_cache[sym] = fallback
     return fallback
 
 
 def fetch_nifty_top20_data():
-    """NIFTY Top 20 स्टॉक्स का लाइव LTP, Change%, EMA-20 और Trend निकालें।"""
     with _scan_lock:
         a, rows = api(), master()
         token_map = {}
@@ -447,6 +556,7 @@ def fetch_nifty_top20_data():
                 "ltp": round(ltp, 2),
                 "change_pct": change_pct,
                 "ema20": ema20,
+                "adx14": stats.get("adx14", 20.0),
                 "trend": trend,
             })
 
@@ -455,7 +565,6 @@ def fetch_nifty_top20_data():
 
 
 def generate_and_send_morning_brief():
-    """सुबह 9:00 AM IST पर NIFTY Top 20 ब्रेथ, ताज़ा खबरें और AI Market Summary Telegram पर भेजें।"""
     stocks = fetch_nifty_top20_data()
     up_list = [s for s in stocks if s["trend"] == "UPTREND"]
     down_list = [s for s in stocks if s["trend"] == "DOWNTREND"]
@@ -512,7 +621,6 @@ def generate_and_send_morning_brief():
 
 
 def _morning_brief_loop():
-    """बैकग्राउंड शेड्यूलर: सोमवार-शुक्रवार ठीक 09:00 AM IST पर Morning Brief भेजे।"""
     global _last_brief_date
     while True:
         time.sleep(20)
@@ -527,61 +635,57 @@ def _morning_brief_loop():
             print(f"Morning brief loop error: {e}")
 
 
-# ---- Custom 15-Minute Strategy (RSI 14 + EMA 25 + Open=Low/High) ----
-def _calc_wilder_rsi(closes, period=14):
-    """Wilder's Smoothing से RSI(14) कैलकुलेट करें (TradingView जैसा सटीक)।"""
-    if len(closes) <= period:
-        return None
-    deltas = [closes[i] - closes[i - 1] for i in range(1, len(closes))]
-    gains = [max(d, 0.0) for d in deltas]
-    losses = [abs(min(d, 0.0)) for d in deltas]
-
-    avg_gain = sum(gains[:period]) / period
-    avg_loss = sum(losses[:period]) / period
-
-    for i in range(period, len(deltas)):
-        avg_gain = ((avg_gain * (period - 1)) + gains[i]) / period
-        avg_loss = ((avg_loss * (period - 1)) + losses[i]) / period
-
-    if avg_loss == 0:
-        return 100.0
-    rs = avg_gain / avg_loss
-    return round(100.0 - (100.0 / (1.0 + rs)), 2)
-
-
-def _calc_ema_last(closes, period=25):
-    """दिए गए क्लोज़ प्राइस से ताज़ा EMA(25) निकालें।"""
-    if len(closes) < period:
-        return None
-    k = 2.0 / (period + 1)
-    ema = sum(closes[:period]) / period
-    for price in closes[period:]:
-        ema = (price * k) + (ema * (1.0 - k))
-    return round(ema, 2)
-
-
-def evaluate_custom_15m_strategy(candles, now_ist, tolerance_pct=0.0, first_candle_only=False):
-    """
-    Custom 15-Min Strategy:
-    BUY : RSI(14) > 58 AND Open == Low (within tolerance) AND Close > EMA(25)
-    SELL: RSI(14) < 40 AND Open == High (within tolerance) AND Close < EMA(25)
-    """
-    if not candles or len(candles) < 30:
-        return {"signal": "UNAVAILABLE", "status": "Insufficient 15m candles"}
-
+# ---- Helper: Parse Closed Candles & Enrich With VWAP + ADX(14) ----
+def _parse_closed_candles(candles, now_ist, interval_mins):
     closed = []
-    for c in candles:
+    for c in (candles or []):
         ts = dt.datetime.fromisoformat(str(c[0]))
         if ts.tzinfo is None:
             ts = ts.replace(tzinfo=IST)
         else:
             ts = ts.astimezone(IST)
-        candle_end = ts + dt.timedelta(minutes=15)
+        candle_end = ts + dt.timedelta(minutes=interval_mins)
         if candle_end <= now_ist:
             closed.append((ts, candle_end, float(c[1]), float(c[2]), float(c[3]), float(c[4]), float(c[5])))
+    return closed
 
+
+def enrich_with_vwap_adx(sig_data, candles, now_ist, interval_mins):
+    closed = _parse_closed_candles(candles, now_ist, interval_mins)
+    if len(closed) < 15:
+        return sig_data
+
+    highs = [r[3] for r in closed]
+    lows = [r[4] for r in closed]
+    closes = [r[5] for r in closed]
+
+    vwap = _calc_intraday_vwap(closed)
+    adx14 = _calc_adx14(highs, lows, closes, 14)
+    last_close = closes[-1]
+
+    vwap_side = "N/A"
+    if vwap:
+        vwap_side = "ABOVE VWAP" if last_close >= vwap else "BELOW VWAP"
+
+    regime = "NEUTRAL"
+    if adx14 is not None:
+        if adx14 >= 25:
+            regime = "TRENDING"
+        elif adx14 < 20:
+            regime = "SIDEWAYS"
+
+    sig_data["vwap"] = vwap
+    sig_data["vwap_side"] = vwap_side
+    sig_data["adx14"] = adx14
+    sig_data["regime"] = regime
+    return sig_data
+
+
+# ---- Custom 15-Minute Strategy (RSI 14 + EMA 25 + Open=Low/High + VWAP/ADX) ----
+def evaluate_custom_15m_strategy(candles, now_ist, tolerance_pct=0.0, first_candle_only=False):
+    closed = _parse_closed_candles(candles, now_ist, 15)
     if len(closed) < 30:
-        return {"signal": "UNAVAILABLE", "status": "Not enough closed candles"}
+        return {"signal": "UNAVAILABLE", "status": "Not enough closed 15m candles"}
 
     target_idx = len(closed) - 1
     if first_candle_only:
@@ -595,6 +699,8 @@ def evaluate_custom_15m_strategy(candles, now_ist, tolerance_pct=0.0, first_cand
         target_idx = first_indices[-1]
 
     sub_candles = closed[:target_idx + 1]
+    highs = [r[3] for r in sub_candles]
+    lows = [r[4] for r in sub_candles]
     closes = [r[5] for r in sub_candles]
     vols = [r[6] for r in sub_candles]
 
@@ -602,6 +708,10 @@ def evaluate_custom_15m_strategy(candles, now_ist, tolerance_pct=0.0, first_cand
     ema25 = _calc_ema_last(closes, 25)
     if rsi14 is None or ema25 is None:
         return {"signal": "UNAVAILABLE", "status": "Indicator warmup incomplete"}
+
+    vwap = _calc_intraday_vwap(sub_candles)
+    adx14 = _calc_adx14(highs, lows, closes, 14)
+    regime = "TRENDING" if (adx14 and adx14 >= 25) else ("SIDEWAYS" if (adx14 and adx14 < 20) else "NEUTRAL")
 
     ts_start, ts_end, o, h, l, c, v = sub_candles[-1]
     tol_val = o * (tolerance_pct / 100.0)
@@ -657,6 +767,10 @@ def evaluate_custom_15m_strategy(candles, now_ist, tolerance_pct=0.0, first_cand
         "close": round(c, 2),
         "rsi14": rsi14,
         "ema25": ema25,
+        "vwap": vwap,
+        "vwap_side": ("ABOVE VWAP" if c >= vwap else "BELOW VWAP") if vwap else "N/A",
+        "adx14": adx14,
+        "regime": regime,
         "open_relation": "OPEN=LOW" if is_open_low else ("OPEN=HIGH" if is_open_high else "WICK"),
         "vol_ratio": vol_ratio,
         "atr14": atr14,
@@ -666,8 +780,64 @@ def evaluate_custom_15m_strategy(candles, now_ist, tolerance_pct=0.0, first_cand
     }
 
 
+# ---- 15-Min ORB + VWAP Breakout Evaluator ----
+def evaluate_orb_vwap_strategy(candles, now_ist, exchange="NSE"):
+    closed = _parse_closed_candles(candles, now_ist, 15)
+    if len(closed) < 15:
+        return {"signal": "UNAVAILABLE", "status": "Insufficient 15m candles"}
+
+    today_date = now_ist.date()
+    today_bars = [r for r in closed if r[0].date() == today_date]
+    if len(today_bars) < 2:
+        return {"signal": "WAIT", "status": "Waiting for post-ORB candle close"}
+
+    orb_bar = today_bars[0]
+    orh = round(orb_bar[3], 2)
+    orl = round(orb_bar[4], 2)
+
+    vwap = _calc_intraday_vwap(closed)
+    highs = [r[3] for r in closed]
+    lows = [r[4] for r in closed]
+    closes = [r[5] for r in closed]
+    vols = [r[6] for r in closed]
+    adx14 = _calc_adx14(highs, lows, closes, 14)
+
+    last = today_bars[-1]
+    prev = today_bars[-2]
+    c = round(last[5], 2)
+    prev_c = round(prev[5], 2)
+    avg_vol = (sum(vols[-21:-1]) / 20.0) if len(vols) >= 21 else (sum(vols) / len(vols))
+    vol_ratio = round(last[6] / avg_vol, 2) if avg_vol > 0 else 1.0
+
+    signal = "WAIT"
+    if c > orh and prev_c <= orh and (not vwap or c > vwap) and vol_ratio >= 1.2:
+        signal = "BUY"
+    elif c < orl and prev_c >= orl and (not vwap or c < vwap) and vol_ratio >= 1.2:
+        signal = "SELL"
+    elif c > orh and (not vwap or c > vwap):
+        signal = "BULLISH_HOLD"
+    elif c < orl and (not vwap or c < vwap):
+        signal = "BEARISH_HOLD"
+
+    sl_price = round(max(orl, (orh + orl) / 2), 2) if signal in ("BUY", "BULLISH_HOLD") else round(min(orh, (orh + orl) / 2), 2)
+    risk = max(abs(c - sl_price), 1.0)
+    target_2r = round(c + (2 * risk), 2) if signal in ("BUY", "BULLISH_HOLD") else round(c - (2 * risk), 2)
+
+    return {
+        "signal": signal,
+        "candle_end_ist": last[1].isoformat(timespec="minutes"),
+        "close": c,
+        "orh": orh,
+        "orl": orl,
+        "vwap": vwap,
+        "adx14": adx14,
+        "vol_ratio": vol_ratio,
+        "trailing_sl": sl_price,
+        "target_2r": target_2r,
+    }
+
+
 def _scan_watchlist_background(is_nse_open=True, run_custom_15m=False):
-    """वॉचलिस्ट स्कैनर: रेगुलर 5m/15m सिग्नल और कस्टम 15m स्ट्रैटेजी (RSI+EMA25+O=L/H) दोनों को चेक करे।"""
     interval = AUTO_SIGNAL_INTERVAL if AUTO_SIGNAL_INTERVAL in (5, 15) else 5
     candle_key = "FIVE_MINUTE" if interval == 5 else "FIFTEEN_MINUTE"
     lookback_days = 20 if interval == 15 else 10
@@ -705,9 +875,10 @@ def _scan_watchlist_background(is_nse_open=True, run_custom_15m=False):
                         })
                         time.sleep(1.1)
 
-            # 1) रेगुलर इंट्राडे सिग्नल चेक
             if payload.get("status"):
-                sig_data = signal_from_candles(payload.get("data") or [], now, interval)
+                raw_candles = payload.get("data") or []
+                sig_data = signal_from_candles(raw_candles, now, interval)
+                sig_data = enrich_with_vwap_adx(sig_data, raw_candles, now, interval)
                 if sig_data.get("signal") in ("BUY", "SELL"):
                     news_info = get_news_sentiment(symbol, exchange=exchange)
                     verdict = get_ai_reasoning_verdict(
@@ -718,7 +889,6 @@ def _scan_watchlist_background(is_nse_open=True, run_custom_15m=False):
                     send_telegram_alert(symbol, interval, sig_data, source="AUTO", exchange=exchange)
                     log_bot(f"📡 Auto-Scan ({exchange}): {symbol} ({interval}m) -> {sig_data['signal']} [{sig_data['risk_rating']}]")
 
-            # 2) कस्टम 15-मिनट स्ट्रैटेजी (RSI>58/40 + EMA25 + Open=Low/High) चेक
             if payload_15m and payload_15m.get("status"):
                 cust_sig = evaluate_custom_15m_strategy(
                     payload_15m.get("data") or [],
@@ -742,7 +912,6 @@ def _scan_watchlist_background(is_nse_open=True, run_custom_15m=False):
 
 
 def _intraday_auto_scan_loop():
-    """बैकग्राउंड लूप: सोमवार-शुक्रवार 09:00 AM से 11:30 PM IST तक हर 5 मिनट पर वॉचलिस्ट स्कैन करे।"""
     global _last_intraday_slot
     while True:
         time.sleep(10)
@@ -803,6 +972,7 @@ def scan_symbol(sym, min_days=3):
 
     tech_stats = get_technical_and_vol_stats(a, rows, sym)
     ema20 = tech_stats.get("ema20", 0.0)
+    adx14 = tech_stats.get("adx14", 20.0)
     news_info = get_news_sentiment(sym)
 
     greeks = a.optionGreek({"name": sym, "expirydate": es}).get("data") or []
@@ -828,6 +998,8 @@ def scan_symbol(sym, min_days=3):
         time.sleep(1.1)
 
     warn = []
+    if adx14 >= 28:
+        warn.append(f"⚠️ Strong Trend Alert: ADX(14) = {adx14} है! Naked Option Selling में सतर्क रहें, Iron Condor चुनें।")
     if news_info.get("risk_flag"):
         warn.append("🚨 News Alert: Taaza news mein negative sentiment/investigation keywords mile hain!")
 
@@ -935,15 +1107,44 @@ def scan_symbol(sym, min_days=3):
             "score": round((pop / 100 * prem_pct) * (1 + (ivr / 100)), 3),
         })
     picks.sort(key=lambda p: p["score"], reverse=True)
+
+    # ---- Auto Iron Condor / Delta-Neutral Strangle Builder ----
+    iron_condor = None
+    best_ce = next((p for p in picks if p["type"] == "CE"), None)
+    best_pe = next((p for p in picks if p["type"] == "PE"), None)
+    if best_ce and best_pe:
+        lot = best_ce["lot"]
+        gross_credit = round(best_ce["ltp"] + best_pe["ltp"], 2)
+        net_ic_credit = round(best_ce["net_credit"] + best_pe["net_credit"], 2)
+        wing_width = max(abs(best_ce["hedge_strike"] - best_ce["strike"]), abs(best_pe["strike"] - best_pe["hedge_strike"]))
+        ic_max_profit = round(net_ic_credit * lot, 2)
+        ic_max_loss = round(max(0.0, (wing_width - net_ic_credit)) * lot, 2)
+        iron_condor = {
+            "symbol": sym,
+            "expiry": exp.isoformat(),
+            "lot": lot,
+            "adx14": adx14,
+            "sideways_ideal": adx14 < 22,
+            "sell_ce": f"{best_ce['strike']:g} CE @ ₹{best_ce['ltp']}",
+            "buy_ce": f"{best_ce['hedge_strike']:g} CE",
+            "sell_pe": f"{best_pe['strike']:g} PE @ ₹{best_pe['ltp']}",
+            "buy_pe": f"{best_pe['hedge_strike']:g} PE",
+            "gross_strangle_credit": round(gross_credit * lot, 2),
+            "net_ic_credit_lot": ic_max_profit,
+            "max_ic_loss_lot": ic_max_loss,
+            "breakeven_range": f"₹{round(best_pe['strike'] - net_ic_credit, 1)} — ₹{round(best_ce['strike'] + net_ic_credit, 1)}",
+            "net_delta": round(best_pe["delta"] - best_ce["delta"], 2),
+        }
+
     return {
         "symbol": sym, "spot": spot, "expiry": exp.isoformat(), "days": days_to_exp,
-        "ema20": ema20, "pcr": pcr, "max_pain": max_pain,
+        "ema20": ema20, "adx14": adx14, "pcr": pcr, "max_pain": max_pain,
         "headlines": news_info.get("headlines", []),
-        "warnings": warn, "picks": picks[:8]
+        "warnings": warn, "iron_condor": iron_condor, "picks": picks[:8]
     }
 
 
-# ---- Background Auto Bot Loop (Paper Trade, Trailing SL, Time Exit & Kill Switch) ----
+# ---- Background Auto Bot Loop ----
 def _bot_monitor_loop():
     while True:
         time.sleep(3)
@@ -1038,6 +1239,9 @@ def test_ai_alert(symbol: str = "CRUDEOIL", x_key: str = Header(default="")):
         "candle_end_ist": dt.datetime.now(IST).isoformat(timespec="minutes"),
         "close": 5840.00 if exch == "MCX" else 1320.50,
         "ema20": 5855.00 if exch == "MCX" else 1325.00,
+        "vwap": 5862.00 if exch == "MCX" else 1328.00,
+        "adx14": 27.4,
+        "regime": "TRENDING",
         "atr14": 28.50 if exch == "MCX" else 12.40,
         "vol_ratio": 1.65,
         "signal": "SELL",
@@ -1156,7 +1360,9 @@ def stock_signals(
                 else:
                     result.update(history=history, status="OK")
             else:
-                sig_data = signal_from_candles(payload.get("data") or [], now, interval)
+                raw_candles = payload.get("data") or []
+                sig_data = signal_from_candles(raw_candles, now, interval)
+                sig_data = enrich_with_vwap_adx(sig_data, raw_candles, now, interval)
                 if sig_data.get("signal") in ("BUY", "SELL"):
                     news_info = get_news_sentiment(symbol, exchange=exchange)
                     verdict = get_ai_reasoning_verdict(
@@ -1235,6 +1441,201 @@ def custom_strategy_scan(
         results.append(item)
 
     return {"as_of_ist": now.isoformat(timespec="seconds"), "results": results}
+
+
+@app.get("/api/pro-strategies")
+def pro_strategies_scan(
+    symbols: str = "RELIANCE,SBIN,INFY,HDFCBANK,TCS,ICICIBANK,LT,CRUDEOIL,GOLDM",
+    x_key: str = Header(default=""),
+):
+    if APP_TOKEN and x_key != APP_TOKEN:
+        raise HTTPException(401, "Invalid scanner access token")
+
+    selected = list(dict.fromkeys(part.strip().upper() for part in symbols.split(",") if part.strip()))
+    if not 1 <= len(selected) <= 15:
+        raise HTTPException(422, "Supply 1 to 15 symbols")
+
+    now = dt.datetime.now(IST)
+    start_15m = now - dt.timedelta(days=10)
+    orb_results = []
+    swing_results = []
+
+    for symbol in selected:
+        try:
+            with _scan_lock:
+                a, rows = api(), master()
+                token, exchange = get_token_for_symbol(rows, symbol)
+                stats = get_technical_and_vol_stats(a, rows, symbol)
+                payload_15m = a.getCandleData({
+                    "exchange": exchange,
+                    "symboltoken": token,
+                    "interval": "FIFTEEN_MINUTE",
+                    "fromdate": start_15m.strftime("%Y-%m-%d %H:%M"),
+                    "todate": now.strftime("%Y-%m-%d %H:%M"),
+                })
+                time.sleep(1.1)
+
+            if payload_15m.get("status"):
+                orb_data = evaluate_orb_vwap_strategy(payload_15m.get("data") or [], now, exchange=exchange)
+                orb_results.append({"symbol": symbol, "exchange": exchange, **orb_data})
+
+            cmp = stats.get("last_close", 0.0)
+            ema200 = stats.get("ema200", 0.0)
+            rsi14 = stats.get("rsi14", 50.0)
+            is_nr7 = stats.get("is_nr7", False)
+
+            setup_tags = []
+            action_bias = "NEUTRAL"
+            if ema200 > 0 and cmp > ema200 and 38 <= rsi14 <= 48:
+                setup_tags.append("🟢 200-EMA BULL PULLBACK")
+                action_bias = "BUY PULLBACK"
+            elif ema200 > 0 and cmp < ema200 and 52 <= rsi14 <= 62:
+                setup_tags.append("🔴 200-EMA BEAR PULLBACK")
+                action_bias = "SELL RALLY"
+
+            if is_nr7:
+                setup_tags.append("⚡ NR7 SQUEEZE (Breakout Ready)")
+                if action_bias == "NEUTRAL":
+                    action_bias = "NR7 BREAKOUT"
+
+            swing_results.append({
+                "symbol": symbol,
+                "exchange": exchange,
+                "close": cmp,
+                "ema200": ema200,
+                "rsi14": rsi14,
+                "adx14": stats.get("adx14", 20.0),
+                "is_nr7": is_nr7,
+                "prev_high": stats.get("prev_high", 0.0),
+                "prev_low": stats.get("prev_low", 0.0),
+                "action_bias": action_bias,
+                "setup_tags": setup_tags,
+            })
+        except Exception:
+            reset_session()
+            orb_results.append({"symbol": symbol, "signal": "UNAVAILABLE", "status": "Fetch error"})
+
+    return {
+        "as_of_ist": now.isoformat(timespec="seconds"),
+        "orb_vwap": orb_results,
+        "swing_nr7": swing_results,
+    }
+
+
+@app.get("/api/order-flow")
+def live_order_flow(symbols: str = "RELIANCE,SBIN,HDFCBANK,CRUDEOIL,NATURALGAS", x_key: str = Header(default="")):
+    """Angel One FULL Market Depth से लाइव Buy vs Sell Order Flow, Bid/Ask Imbalance और Tick Delta निकालें।"""
+    if APP_TOKEN and x_key != APP_TOKEN:
+        raise HTTPException(401, "Invalid scanner access token")
+
+    selected = list(dict.fromkeys(part.strip().upper() for part in symbols.split(",") if part.strip()))[:10]
+    if not selected:
+        raise HTTPException(422, "Supply 1 to 10 symbols")
+
+    now_ist = dt.datetime.now(IST)
+    results = []
+
+    try:
+        with _scan_lock:
+            a, rows = api(), master()
+            by_seg = {"NSE": [], "MCX": []}
+            tok_info = {}
+
+            for sym in selected:
+                try:
+                    tok, seg = get_token_for_symbol(rows, sym)
+                    by_seg.setdefault(seg, []).append(tok)
+                    tok_info[(seg, tok)] = sym
+                except ValueError:
+                    results.append({"symbol": sym, "error": "Symbol not found"})
+
+            fetched_all = []
+            for seg, toks in by_seg.items():
+                if not toks:
+                    continue
+                mkt = a.getMarketData("FULL", {seg: toks})
+                for item in (mkt.get("data") or {}).get("fetched", []):
+                    fetched_all.append((seg, item))
+
+        for item_seg, f in fetched_all:
+            tok = str(f.get("symbolToken") or "")
+            sym = tok_info.get((item_seg, tok)) or f.get("tradingSymbol") or tok
+            ltp = float(f.get("ltp") or 0.0)
+            prev_close = float(f.get("close") or ltp)
+            chg_pct = round(((ltp - prev_close) / prev_close) * 100, 2) if prev_close > 0 else 0.0
+
+            tot_buy = int(f.get("totBuyQuan") or 0)
+            tot_sell = int(f.get("totSellQuan") or 0)
+            vol_today = int(f.get("tradeVolume") or 0)
+            last_qty = int(f.get("lastTradeQty") or 0)
+
+            dep = f.get("depth") or {}
+            buy_levels = [
+                {"price": float(b.get("price") or 0), "qty": int(b.get("quantity") or 0), "orders": int(b.get("orders") or 0)}
+                for b in (dep.get("buy") or [])[:5]
+            ]
+            sell_levels = [
+                {"price": float(s.get("price") or 0), "qty": int(s.get("quantity") or 0), "orders": int(s.get("orders") or 0)}
+                for s in (dep.get("sell") or [])[:5]
+            ]
+
+            if tot_buy == 0 and buy_levels:
+                tot_buy = sum(x["qty"] for x in buy_levels)
+            if tot_sell == 0 and sell_levels:
+                tot_sell = sum(x["qty"] for x in sell_levels)
+
+            total_q = tot_buy + tot_sell
+            buy_pct = round((tot_buy / total_q) * 100, 1) if total_q > 0 else 50.0
+            sell_pct = round(100.0 - buy_pct, 1)
+
+            prev = _orderflow_prev.get(sym)
+            vol_delta = max(0, vol_today - prev["vol"]) if prev else last_qty
+            price_diff = round(ltp - prev["ltp"], 2) if prev else 0.0
+            _orderflow_prev[sym] = {"vol": vol_today, "ltp": ltp, "buy": tot_buy, "sell": tot_sell}
+
+            if vol_delta > 0:
+                if price_diff > 0 or (price_diff == 0 and buy_pct >= 52):
+                    tick_side = "BUY"
+                elif price_diff < 0 or (price_diff == 0 and sell_pct > 52):
+                    tick_side = "SELL"
+                else:
+                    tick_side = "NEUTRAL"
+            else:
+                tick_side = "IDLE"
+
+            if buy_pct >= 62:
+                pressure = "STRONG BUYING"
+            elif buy_pct >= 54:
+                pressure = "MILD BUYING"
+            elif sell_pct >= 62:
+                pressure = "STRONG SELLING"
+            elif sell_pct >= 54:
+                pressure = "MILD SELLING"
+            else:
+                pressure = "BALANCED"
+
+            results.append({
+                "symbol": sym,
+                "exchange": item_seg,
+                "ltp": round(ltp, 2),
+                "change_pct": chg_pct,
+                "tot_buy_qty": tot_buy,
+                "tot_sell_qty": tot_sell,
+                "buy_pct": buy_pct,
+                "sell_pct": sell_pct,
+                "pressure": pressure,
+                "trade_volume": vol_today,
+                "vol_delta": vol_delta,
+                "last_qty": last_qty,
+                "tick_side": tick_side,
+                "buy_depth": buy_levels,
+                "sell_depth": sell_levels,
+            })
+    except Exception as e:
+        reset_session()
+        raise HTTPException(500, f"Order flow fetch error: {str(e)[:150]}")
+
+    return {"as_of_ist": now_ist.strftime("%H:%M:%S"), "results": results}
 
 
 @app.get("/")
