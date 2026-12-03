@@ -94,6 +94,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
   padding: 10px 16px; font-weight: 600; font-size: 13px; cursor: pointer;
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
 }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn-success { background: var(--ok); color: #000; }
 .btn-danger { background: var(--danger); }
 .btn-outline { background: transparent; border: 1px solid var(--border-light); color: var(--ink); }
@@ -180,6 +181,11 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
 .breadth-pill {
   background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
   padding: 10px 16px; font-size: 12.5px; font-weight: 700; display: flex; align-items: center; gap: 8px;
+}
+
+/* Section Divider */
+.sub-section {
+  margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--border);
 }
 
 /* SEBI Modal */
@@ -347,9 +353,13 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     <div class="toolbar" style="justify-content:space-between;align-items:center;">
       <div>
         <h3 style="font-size:15px;font-weight:700;">📊 NIFTY 50 Heavyweight Top 20 Trend</h3>
-        <p style="font-size:12px;color:var(--mute);">Live LTP vs Daily EMA-20 Trend Status <span id="top20_time" style="color:var(--accent);font-family:var(--font-mono);margin-left:6px;"></span></p>
+        <p style="font-size:12px;color:var(--mute);">
+          Live LTP vs Daily EMA-20 Trend Status
+          <span style="color:var(--ok);margin-left:6px;font-weight:600;">🟢 Auto-Refresh: ON (60s)</span>
+          <span id="top20_time" style="color:var(--accent);font-family:var(--font-mono);margin-left:6px;"></span>
+        </p>
       </div>
-      <button class="btn" id="btn_top20" onclick="loadNiftyTop20()">🔄 Refresh Top 20</button>
+      <button class="btn" id="btn_top20" onclick="loadNiftyTop20(false)">🔄 Refresh Top 20</button>
     </div>
 
     <div id="top20_breadth" class="breadth-bar"></div>
@@ -378,7 +388,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     <div id="top20_chart_box" class="tv-frame-wrap" style="margin-top:16px;"></div>
   </div>
 
-  <!-- TAB 3: INTRADAY SIGNALS (5m / 15m EMA20 + VOLUME + ATR SL) -->
+  <!-- TAB 3: INTRADAY SIGNALS (5m / 15m EMA20 + VOLUME + ATR SL) + 15m HIT/MISS REPORT -->
   <div id="view_signals" style="display:none;">
     <div class="toolbar">
       <div class="input-group">
@@ -390,11 +400,11 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
           <option value="15">15-Minute Candle</option>
         </select>
       </div>
-      <button class="btn btn-success" id="btn_sig" onclick="loadStockSignals()">⚡ Scan Signals</button>
+      <button class="btn btn-success" id="btn_sig" onclick="loadStockSignals(false)">⚡ Scan Signals</button>
     </div>
 
     <div style="font-size:12px;color:var(--mute);margin-bottom:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-      <span>Criteria: TradingView-exact EMA-20 Crossover + Volume &ge; 1.2x Avg + ATR(14) Trailing SL</span>
+      <span>Criteria: EMA-20 Crossover + Volume &ge; 1.2x + ATR(14) SL <b style="color:var(--ok);margin-left:6px;">🟢 Auto-Refresh: ON (60s)</b></span>
       <span id="sig_as_of" style="font-family:var(--font-mono);color:var(--accent);"></span>
     </div>
 
@@ -410,16 +420,67 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
             <th>Trailing SL</th>
             <th>Target (1:2)</th>
             <th>Candle End / Status</th>
+            <th>Action</th>
           </tr>
         </thead>
         <tbody id="sig_body">
           <tr>
-            <td colspan="8" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">
+            <td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">
               "Scan Signals" पर क्लिक करें (BUY/SELL सिग्नल आने पर Telegram पर भी अलर्ट जाएगा)...
             </td>
           </tr>
         </tbody>
       </table>
+    </div>
+    <div id="sig_chart_box" class="tv-frame-wrap" style="margin-top:16px;"></div>
+
+    <!-- 15-Minute Historical Signal Report (daily_signal_history HIT/MISS) -->
+    <div class="sub-section">
+      <div style="margin-bottom:12px;">
+        <h3 style="font-size:15px;font-weight:700;">📈 15-Minute Historical Signal Report (HIT / MISS Accuracy)</h3>
+        <p style="font-size:12px;color:var(--mute);">पिछले दिनों में 15-मिनट EMA-20 क्रॉसओवर सिग्नल के बाद अगली ही कैंडल पर टारगेट HIT हुआ या MISS, उसकी रिपोर्ट</p>
+      </div>
+
+      <div class="toolbar">
+        <div class="input-group">
+          <input type="text" id="hist_syms" value="RELIANCE,SBIN,INFY" placeholder="NSE symbols (e.g. RELIANCE,SBIN)...">
+        </div>
+        <div style="width:160px;">
+          <select id="hist_days">
+            <option value="3">Last 3 Days</option>
+            <option value="7" selected>Last 7 Days</option>
+            <option value="15">Last 15 Days</option>
+            <option value="30">Last 30 Days</option>
+          </select>
+        </div>
+        <button class="btn" id="btn_hist" onclick="loadSignalHistory()">📊 Run 15m Report</button>
+        <button class="btn btn-outline" id="btn_export_csv" onclick="exportHistoryCSV()" disabled>📥 Export CSV</button>
+      </div>
+
+      <div id="hist_summary" class="breadth-bar"></div>
+
+      <div class="trend-table-wrap">
+        <table class="trend-table">
+          <thead>
+            <tr>
+              <th>Stock</th>
+              <th>Trade Date</th>
+              <th>Candle End (IST)</th>
+              <th>Signal</th>
+              <th>Entry Close (₹)</th>
+              <th>Next Bar Close (₹)</th>
+              <th>Outcome</th>
+            </tr>
+          </thead>
+          <tbody id="hist_body">
+            <tr>
+              <td colspan="7" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">
+                पिछले 15m क्रॉसओवर सिग्नल्स की एक्यूरेसी देखने के लिए "Run 15m Report" दबाएं...
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>
 
@@ -472,6 +533,9 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let key = localStorage.getItem("key") || "";
+let activeTab = "scanner";
+let isRefreshingTab = false;
+let lastHistoryRows = [];
 
 // SEBI Modal Logic
 if (!localStorage.getItem("terms_ok")) {
@@ -489,6 +553,7 @@ function acceptTerms() {
 }
 
 function switchTab(t) {
+  activeTab = t;
   $('tab_scan').classList.toggle('active', t === 'scanner');
   $('tab_top20').classList.toggle('active', t === 'top20');
   $('tab_signals').classList.toggle('active', t === 'signals');
@@ -499,8 +564,8 @@ function switchTab(t) {
   $('view_signals').style.display = t === 'signals' ? 'block' : 'none';
   $('view_backtest').style.display = t === 'backtest' ? 'block' : 'none';
 
-  if (t === 'top20') loadNiftyTop20();
-  if (t === 'signals') loadStockSignals();
+  if (t === 'top20') loadNiftyTop20(false);
+  if (t === 'signals') loadStockSignals(false);
 }
 
 setInterval(() => {
@@ -508,22 +573,38 @@ setInterval(() => {
   $('market_clock').textContent = d.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false }) + " IST";
 }, 1000);
 
+// 60-Second Smart Auto-Refresh for Active Tab (Top 20 & Intraday Signals)
+setInterval(() => {
+  if (document.hidden || isRefreshingTab) return;
+  if (activeTab === 'top20') {
+    loadNiftyTop20(true);
+  } else if (activeTab === 'signals') {
+    loadStockSignals(true);
+  }
+}, 60000);
+
 // NIFTY Top 20 Trend Tracker Logic
-async function loadNiftyTop20() {
+async function loadNiftyTop20(isSilent = false) {
+  if (isRefreshingTab) return;
+  isRefreshingTab = true;
   const btn = $('btn_top20');
   const tbody = $('top20_body');
+
   btn.disabled = true;
-  btn.textContent = "⏳ Loading 20 Stocks...";
-  tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">लाइव डेटा और EMA-20 लोड हो रहा है (पहली बार 8-10 सेकंड लग सकते हैं)...</td></tr>';
+  btn.textContent = isSilent ? "⏳ Auto-updating..." : "⏳ Loading 20 Stocks...";
+  if (!isSilent) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">लाइव डेटा और EMA-20 लोड हो रहा है (पहली बार 8-10 सेकंड लग सकते हैं)...</td></tr>';
+  }
 
   try {
     const r = await fetch("/api/nifty-top20", { headers: { "x-key": key } });
     if (r.status === 401) {
+      isRefreshingTab = false;
       key = prompt("App Password:") || "";
       localStorage.setItem("key", key);
       btn.disabled = false;
       btn.textContent = "🔄 Refresh Top 20";
-      return loadNiftyTop20();
+      return loadNiftyTop20(false);
     }
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || "Failed to fetch");
@@ -570,11 +651,14 @@ async function loadNiftyTop20() {
 
     tbody.innerHTML = rowsHtml || '<tr><td colspan="6" style="text-align:center;padding:20px;">No stock data returned.</td></tr>';
   } catch (e) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
+    if (!isSilent) {
+      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
+    }
+  } finally {
+    isRefreshingTab = false;
+    btn.disabled = false;
+    btn.textContent = "🔄 Refresh Top 20";
   }
-
-  btn.disabled = false;
-  btn.textContent = "🔄 Refresh Top 20";
 }
 
 function openTop20Chart(symbol) {
@@ -597,27 +681,32 @@ function openTop20Chart(symbol) {
 }
 
 // Intraday Stock Signals Logic (/api/stock-signals)
-async function loadStockSignals() {
-  const btn = $('btn_sig');
-  const tbody = $('sig_body');
+async function loadStockSignals(isSilent = false) {
+  if (isRefreshingTab) return;
   const syms = $('sig_syms').value.trim();
   const interval = $('sig_interval').value;
-
   if (!syms) return;
 
+  isRefreshingTab = true;
+  const btn = $('btn_sig');
+  const tbody = $('sig_body');
+
   btn.disabled = true;
-  btn.textContent = "⏳ Scanning...";
-  tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">कैंडल्स, Volume Ratio और ATR(14) कैलकुलेट हो रहे हैं...</td></tr>';
+  btn.textContent = isSilent ? "⏳ Auto-scanning..." : "⏳ Scanning...";
+  if (!isSilent) {
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">कैंडल्स, Volume Ratio और ATR(14) कैलकुलेट हो रहे हैं...</td></tr>';
+  }
 
   try {
     const url = `/api/stock-signals?symbols=${encodeURIComponent(syms)}&interval=${interval}`;
     const r = await fetch(url, { headers: { "x-key": key } });
     if (r.status === 401) {
+      isRefreshingTab = false;
       key = prompt("App Password:") || "";
       localStorage.setItem("key", key);
       btn.disabled = false;
       btn.textContent = "⚡ Scan Signals";
-      return loadStockSignals();
+      return loadStockSignals(false);
     }
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || "Failed to fetch signals");
@@ -659,16 +748,170 @@ async function loadStockSignals() {
           <td style="color:var(--danger);font-weight:700;">${slTxt}</td>
           <td style="color:var(--ok);font-weight:700;">${tgtTxt}</td>
           <td style="color:var(--mute);font-size:12px;">${timeStatus}</td>
+          <td>
+            <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="openSignalChart('${esc(s.symbol)}')">📊 Chart</button>
+          </td>
         </tr>`;
     }
 
-    tbody.innerHTML = rowsHtml || '<tr><td colspan="8" style="text-align:center;padding:20px;">No results returned.</td></tr>';
+    tbody.innerHTML = rowsHtml || '<tr><td colspan="9" style="text-align:center;padding:20px;">No results returned.</td></tr>';
   } catch (e) {
-    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
+    if (!isSilent) {
+      tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
+    }
+  } finally {
+    isRefreshingTab = false;
+    btn.disabled = false;
+    btn.textContent = "⚡ Scan Signals";
+  }
+}
+
+function openSignalChart(symbol) {
+  const wrap = $('sig_chart_box');
+  const tvInterval = $('sig_interval').value || "5";
+  wrap.style.display = "block";
+  wrap.innerHTML = "";
+  new TradingView.widget({
+    "autosize": true,
+    "symbol": "NSE:" + symbol,
+    "interval": tvInterval,
+    "timezone": "Asia/Kolkata",
+    "theme": "dark",
+    "style": "1",
+    "locale": "in",
+    "enable_publishing": false,
+    "hide_top_toolbar": false,
+    "container_id": "sig_chart_box"
+  });
+  wrap.scrollIntoView({ behavior: "smooth" });
+}
+
+// 15-Minute Historical Signal Report (daily_signal_history HIT / MISS)
+async function loadSignalHistory() {
+  const syms = $('hist_syms').value.trim();
+  const days = $('hist_days').value;
+  if (!syms) return;
+
+  const btn = $('btn_hist');
+  const exportBtn = $('btn_export_csv');
+  const tbody = $('hist_body');
+  const sumDiv = $('hist_summary');
+
+  btn.disabled = true;
+  exportBtn.disabled = true;
+  btn.textContent = "⏳ Generating Report...";
+  sumDiv.innerHTML = "";
+  lastHistoryRows = [];
+  tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">15-मिनट कैंडल्स और HIT/MISS इतिहास निकाला जा रहा है...</td></tr>';
+
+  try {
+    const url = `/api/stock-signals?symbols=${encodeURIComponent(syms)}&interval=15&report_days=${days}`;
+    const r = await fetch(url, { headers: { "x-key": key } });
+    if (r.status === 401) {
+      key = prompt("App Password:") || "";
+      localStorage.setItem("key", key);
+      btn.disabled = false;
+      btn.textContent = "📊 Run 15m Report";
+      return loadSignalHistory();
+    }
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "Failed to fetch history");
+
+    let hitCount = 0, missCount = 0, pendCount = 0;
+    let rowsHtml = '';
+
+    for (const stock of (d.results || [])) {
+      const events = stock.history || [];
+      for (const ev of events) {
+        let outBadge = '';
+        if (ev.outcome === "HIT") {
+          hitCount++;
+          outBadge = '<span class="tag tag-safe">🟢 HIT</span>';
+        } else if (ev.outcome === "MISS") {
+          missCount++;
+          outBadge = '<span class="tag tag-hot">🔴 MISS</span>';
+        } else {
+          pendCount++;
+          outBadge = '<span class="tag tag-warn">🟡 PENDING</span>';
+        }
+
+        const sigBadge = ev.signal === "BUY"
+          ? '<span class="tag tag-safe">BUY</span>'
+          : '<span class="tag tag-hot">SELL</span>';
+        const timeOnly = ev.candle_end_ist ? (ev.candle_end_ist.split('T')[1] || ev.candle_end_ist) : '-';
+        const nextCloseTxt = ev.next_close != null ? `₹${Number(ev.next_close).toFixed(2)}` : '-';
+
+        lastHistoryRows.push({
+          symbol: stock.symbol,
+          trade_date: ev.trade_date,
+          candle_end_ist: timeOnly,
+          signal: ev.signal,
+          event_close: Number(ev.event_close).toFixed(2),
+          next_close: ev.next_close != null ? Number(ev.next_close).toFixed(2) : "",
+          outcome: ev.outcome
+        });
+
+        rowsHtml += `
+          <tr>
+            <td style="font-weight:700;color:var(--ink);">${esc(stock.symbol)}</td>
+            <td>${esc(ev.trade_date)}</td>
+            <td>${esc(timeOnly)}</td>
+            <td>${sigBadge}</td>
+            <td>₹${Number(ev.event_close).toFixed(2)}</td>
+            <td>${nextCloseTxt}</td>
+            <td>${outBadge}</td>
+          </tr>`;
+      }
+    }
+
+    const graded = hitCount + missCount;
+    const winRate = graded > 0 ? ((hitCount / graded) * 100).toFixed(1) : "0.0";
+
+    sumDiv.innerHTML = `
+      <div class="breadth-pill">📊 Total Signals: ${hitCount + missCount + pendCount}</div>
+      <div class="breadth-pill" style="border-color:rgba(14,203,129,0.4);color:var(--ok);">🟢 HIT: ${hitCount}</div>
+      <div class="breadth-pill" style="border-color:rgba(246,70,93,0.4);color:var(--danger);">🔴 MISS: ${missCount}</div>
+      <div class="breadth-pill" style="border-color:rgba(56,97,251,0.4);color:#7997fc;">🎯 Accuracy: ${winRate}%</div>
+    `;
+
+    tbody.innerHTML = rowsHtml || '<tr><td colspan="7" style="text-align:center;color:var(--mute);padding:20px;font-family:var(--font-sans);">चुने गए दिनों में कोई 15m क्रॉसओवर सिग्नल नहीं मिला।</td></tr>';
+    exportBtn.disabled = lastHistoryRows.length === 0;
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "📊 Run 15m Report";
+  }
+}
+
+function exportHistoryCSV() {
+  if (!lastHistoryRows.length) return;
+  const headers = ["Stock", "Trade Date", "Candle End (IST)", "Signal", "Entry Close", "Next Bar Close", "Outcome"];
+  const csvLines = [headers.join(",")];
+
+  for (const row of lastHistoryRows) {
+    const line = [
+      row.symbol,
+      row.trade_date,
+      row.candle_end_ist,
+      row.signal,
+      row.event_close,
+      row.next_close,
+      row.outcome
+    ].map(val => `"${String(val ?? "").replace(/"/g, '""')}"`).join(",");
+    csvLines.push(line);
   }
 
-  btn.disabled = false;
-  btn.textContent = "⚡ Scan Signals";
+  const blob = new Blob([csvLines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  const today = new Date().toISOString().slice(0, 10);
+  a.href = url;
+  a.download = `15m_Signal_Report_${today}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 let cardCounter = 0;
