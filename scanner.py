@@ -1,4 +1,4 @@
-"""Option-selling scanner (Angel One SmartAPI) with Paper Trading, Time Exit, Trailing SL, Spreads, News, AI Reasoning, Telegram Alerts & NIFTY Top 20 Tracker."""
+"""Option-selling & Intraday scanner (Angel One SmartAPI) supporting NSE Equities, NFO Options, and MCX Commodities (FUTCOM) with TradingAgents-style Bull vs Bear + Risk Manager AI Verdict, Telegram Alerts, NIFTY Top 20 Tracker, 9:00 AM Morning Brief & 9:00 AM - 11:30 PM 5-Min Auto-Scanner."""
 import os, time, threading, math, json, datetime as dt, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 import requests, pyotp
@@ -19,6 +19,20 @@ TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 
+# यदि Risk Manager किसी सिग्नल को AVOID/TRAP कहे, तो Telegram अलर्ट रोकें (Default: true)
+SKIP_AVOID_ALERTS = os.getenv("SKIP_AVOID_ALERTS", "true").lower() in ("1", "true", "yes")
+
+# Background Intraday Auto-Scanner Watchlist (NSE + MCX Commodities)
+AUTO_SIGNAL_WATCHLIST = [
+    s.strip().upper()
+    for s in os.getenv(
+        "AUTO_SIGNAL_WATCHLIST",
+        "RELIANCE,SBIN,INFY,HDFCBANK,TCS,CRUDEOIL,NATURALGAS,GOLDM,SILVERM"
+    ).split(",")
+    if s.strip()
+]
+AUTO_SIGNAL_INTERVAL = int(os.getenv("AUTO_SIGNAL_INTERVAL", "5"))
+
 DELTA_MIN, DELTA_MAX = 0.10, 0.25
 MAX_SPREAD_PCT = 5.0
 MIN_OI, MIN_VOL = 1000, 100
@@ -36,12 +50,15 @@ NIFTY_TOP_20 = [
 ]
 
 _lock = threading.Lock()
+_scan_lock = threading.Lock()
 _api = None
 _master = {"day": None, "rows": []}
 _historical_cache = {}
 _news_cache = {}
 _ai_verdict_cache = {}
 _sent_alerts = set()
+_last_brief_date = None
+_last_intraday_slot = None
 
 # Bot State with Paper Trading, Trailing SL & Time Exit
 _bot_lock = threading.Lock()
@@ -58,53 +75,121 @@ _bot_state = {
 }
 
 
-def get_ai_reasoning_verdict(symbol, interval, sig_data, headlines):
-    """Trading-R1 स्टाइल AI Reasoning: न्यूज़ और प्राइस डेटा से 2-लाइन का Verdict निकालें।"""
+def _call_gemini(prompt, max_tokens=220):
+    """Gemini API को कॉल करके साफ़ टेक्स्ट रिस्पॉन्स निकालें।"""
     if not GEMINI_API_KEY:
-        return "AI Key not configured (Add GEMINI_API_KEY in Render)."
+        return None
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    payload = json.dumps({
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.25, "maxOutputTokens": max_tokens}
+    }).encode("utf-8")
+
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=12) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+        text = body["candidates"][0]["content"]["parts"][0]["text"].strip()
+        return text.replace("`", "").replace("*", "")
+
+
+def get_ai_reasoning_verdict(symbol, interval, sig_data, headlines, exchange="NSE"):
+    """TradingAgents स्टाइल Multi-Agent Analysis: Bull Case vs Bear Case + Risk Manager Verdict."""
+    if not GEMINI_API_KEY:
+        return (
+            "🐂 Bull Case: Technical crossover detected.\n"
+            "🐻 Bear Case: AI key missing for deep news check.\n"
+            "⚖️ Risk Verdict: MEDIUM (Add GEMINI_API_KEY in Render)"
+        )
 
     cache_key = f"{symbol}_{interval}_{sig_data.get('candle_end_ist')}_{sig_data.get('signal')}"
     if cache_key in _ai_verdict_cache:
         return _ai_verdict_cache[cache_key]
 
     news_text = "; ".join(headlines[:3]) if headlines else "No major breaking news headlines found."
+    asset_label = "MCX commodity futures" if exchange == "MCX" else "NSE equity"
+
     prompt = (
-        f"You are an intraday NSE equity analyst. Give a crisp 2-line Hinglish/English trading verdict "
-        f"for {symbol} ({interval}-min chart).\n"
-        f"Signal: {sig_data.get('signal')} | Close: {sig_data.get('close')} | EMA20: {sig_data.get('ema20')} | "
-        f"Volume Ratio: {sig_data.get('vol_ratio')}x | ATR14: {sig_data.get('atr14')}\n"
-        f"Latest News Headlines: {news_text}\n"
-        f"Format strictly in 2 short lines:\n"
-        f"1. Catalyst/Trend: [Why it is moving & news alignment]\n"
-        f"2. Conviction: [High/Medium/Low + key risk note]"
+        f"You are a 3-agent trading committee (Bull Researcher, Bear Researcher, Risk Manager) analyzing "
+        f"{symbol} ({asset_label}, {interval}-min chart) for an intraday {sig_data.get('signal')} signal.\n"
+        f"Metrics: Close={sig_data.get('close')} | EMA20={sig_data.get('ema20')} | "
+        f"Volume Ratio={sig_data.get('vol_ratio')}x | ATR14={sig_data.get('atr14')} | "
+        f"Trailing SL={sig_data.get('trailing_sl')} | Target 2R={sig_data.get('target_2r')}\n"
+        f"Latest News Headlines: {news_text}\n\n"
+        f"Respond strictly in these 3 short Hinglish/English lines (no extra text):\n"
+        f"🐂 Bull Case: [Strongest reason favoring upside/momentum]\n"
+        f"🐻 Bear Case: [Biggest trap risk, counter-trend hazard, or negative news]\n"
+        f"⚖️ Risk Verdict: [Must start with HIGH, MEDIUM, or AVOID] - [1-line position sizing or SL advice]"
     )
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
-    payload = json.dumps({
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 120}
-    }).encode("utf-8")
-
-    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-            verdict = body["candidates"][0]["content"]["parts"][0]["text"].strip()
-            # Markdown backticks या एक्स्ट्रा स्टार साफ करें ताकि Telegram पर एरर न आए
-            verdict = verdict.replace("`", "").replace("*", "")
+        verdict = _call_gemini(prompt, max_tokens=220)
+        if verdict:
             _ai_verdict_cache[cache_key] = verdict
             if len(_ai_verdict_cache) > 200:
                 _ai_verdict_cache.clear()
             return verdict
+    except Exception:
+        pass
+
+    return (
+        f"🐂 Bull Case: {sig_data.get('signal')} crossover confirmed with {sig_data.get('vol_ratio')}x volume.\n"
+        f"🐻 Bear Case: AI service timeout; watch ATR volatility (₹{sig_data.get('atr14')}).\n"
+        f"⚖️ Risk Verdict: MEDIUM - Trade with strict Trailing SL at ₹{sig_data.get('trailing_sl')}."
+    )
+
+
+def _extract_risk_rating(ai_verdict):
+    """AI Verdict से HIGH, MEDIUM, या AVOID टैग निकालें।"""
+    if not ai_verdict:
+        return "MEDIUM"
+    upper = ai_verdict.upper()
+    for line in upper.splitlines():
+        if "RISK VERDICT" in line:
+            if "AVOID" in line or "TRAP" in line:
+                return "AVOID"
+            if "HIGH" in line:
+                return "HIGH"
+            if "MEDIUM" in line:
+                return "MEDIUM"
+    if "AVOID" in upper:
+        return "AVOID"
+    if "HIGH" in upper:
+        return "HIGH"
+    return "MEDIUM"
+
+
+def send_telegram_raw(msg):
+    """Telegram पर कोई भी Markdown मैसेज भेजने का हेल्पर।"""
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
+        return False
+    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
+    payload = json.dumps({
+        "chat_id": TELEGRAM_CHAT_ID,
+        "text": msg,
+        "parse_mode": "Markdown",
+    }).encode("utf-8")
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(req, timeout=8)
+        return True
     except Exception as e:
-        return f"Technical {sig_data.get('signal')} with {sig_data.get('vol_ratio')}x volume (AI summary unavailable)."
+        print(f"Telegram send failed: {e}")
+        return False
 
 
-def send_telegram_alert(symbol, interval, data):
-    """BUY या SELL सिग्नल आने पर AI Reasoning के साथ Telegram पर इंस्टेंट मैसेज भेजें।"""
+def send_telegram_alert(symbol, interval, data, source="LIVE", exchange="NSE"):
+    """BUY या SELL सिग्नल आने पर Bull vs Bear + Risk Manager Verdict के साथ Telegram पर अलर्ट भेजें।"""
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
         return
     if data.get("signal") not in ("BUY", "SELL"):
+        return
+
+    ai_note = data.get("ai_verdict") or ""
+    risk_rating = data.get("risk_rating") or _extract_risk_rating(ai_note)
+
+    # यदि Risk Manager ने AVOID/TRAP कहा है और SKIP_AVOID_ALERTS चालू है, तो अलर्ट रोक दें
+    if SKIP_AVOID_ALERTS and risk_rating == "AVOID" and source != "TEST":
+        log_bot(f"🛡️ Trap Filtered ({symbol}): Risk Manager marked signal as AVOID. Telegram alert skipped.")
         return
 
     alert_key = f"{symbol}_{interval}_{data.get('candle_end_ist')}_{data.get('signal')}"
@@ -115,29 +200,21 @@ def send_telegram_alert(symbol, interval, data):
         _sent_alerts.clear()
 
     emoji = "🔴 SELL" if data["signal"] == "SELL" else "🟢 BUY"
-    ai_note = data.get("ai_verdict") or "Technical crossover confirmed."
+    tag = "🤖 AUTO-SCAN" if source == "AUTO" else ("🧪 TEST" if source == "TEST" else "⚡ SIGNAL")
+    exch_badge = "🛢️ MCX" if exchange == "MCX" else "📈 NSE"
+    rating_badge = {"HIGH": "🟢 HIGH CONVICTION", "MEDIUM": "🟡 MEDIUM CAUTION", "AVOID": "🔴 AVOID / TRAP"}.get(risk_rating, risk_rating)
+
     msg = (
-        f"*{emoji} SIGNAL: {symbol} ({interval}m)*\n"
+        f"*{tag} ({exch_badge}) | {emoji}: {symbol} ({interval}m)*\n"
+        f"🏅 *Rating:* `{rating_badge}`\n"
         f"🕒 Candle End: `{data.get('candle_end_ist')}`\n"
         f"💰 Close: `{data.get('close')}` | EMA20: `{data.get('ema20')}`\n"
         f"📊 Volume Ratio: `{data.get('vol_ratio', 'N/A')}x`\n"
         f"🛑 Trailing SL: `{data.get('trailing_sl')}`\n"
         f"🎯 Target (1:2): `{data.get('target_2r')}`\n\n"
-        f"🧠 *AI Verdict:*\n{ai_note}"
+        f"🧠 *Multi-Agent Debate:*\n{ai_note}"
     )
-
-    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-    payload = json.dumps({
-        "chat_id": TELEGRAM_CHAT_ID,
-        "text": msg,
-        "parse_mode": "Markdown",
-    }).encode("utf-8")
-
-    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
-    try:
-        urllib.request.urlopen(req, timeout=5)
-    except Exception as e:
-        print(f"Telegram alert failed for {symbol}: {e}")
+    send_telegram_raw(msg)
 
 
 def log_bot(msg):
@@ -173,6 +250,7 @@ def master():
             r for r in raw
             if (r["exch_seg"] == "NFO" and r["instrumenttype"] in ("OPTSTK", "OPTIDX"))
             or (r["exch_seg"] == "NSE" and r["symbol"].endswith("-EQ"))
+            or (r["exch_seg"] == "MCX" and r["instrumenttype"] == "FUTCOM")
         ]
         _master["day"] = today
     return _master["rows"]
@@ -191,10 +269,30 @@ def pick_expiry(rows, sym, min_days):
 def get_token_for_symbol(rows, sym):
     if sym in INDEX_TOKENS:
         return INDEX_TOKENS[sym], "NSE"
+
     m = [r for r in rows if r["exch_seg"] == "NSE" and r["name"] == sym and r["symbol"].endswith("-EQ")]
-    if not m:
-        raise ValueError(f"{sym} ka NSE token nahi mila")
-    return m[0]["token"], "NSE"
+    if m:
+        return m[0]["token"], "NSE"
+
+    mcx = [
+        r for r in rows
+        if r["exch_seg"] == "MCX" and r["name"] == sym and r["instrumenttype"] == "FUTCOM" and r.get("expiry")
+    ]
+    if mcx:
+        today = dt.date.today()
+        valid_mcx = []
+        for r in mcx:
+            try:
+                exp_dt = parse_date(r["expiry"])
+                if exp_dt >= today:
+                    valid_mcx.append((exp_dt, r))
+            except Exception:
+                continue
+        if valid_mcx:
+            valid_mcx.sort(key=lambda x: x[0])
+            return valid_mcx[0][1]["token"], "MCX"
+
+    raise ValueError(f"{sym} ka NSE ya MCX token nahi mila")
 
 
 def get_spot(a, rows, sym):
@@ -203,12 +301,13 @@ def get_spot(a, rows, sym):
     return float(d["data"]["fetched"][0]["ltp"])
 
 
-def get_news_sentiment(symbol):
+def get_news_sentiment(symbol, exchange="NSE"):
     now = time.time()
-    if symbol in _news_cache and now - _news_cache[symbol]["ts"] < 3600:
-        return _news_cache[symbol]
+    cache_id = f"{exchange}_{symbol}"
+    if cache_id in _news_cache and now - _news_cache[cache_id]["ts"] < 3600:
+        return _news_cache[cache_id]
 
-    query = f"{symbol} share news stock"
+    query = f"{symbol} commodity price news MCX" if exchange == "MCX" else f"{symbol} share news stock"
     url = f"https://news.google.com/rss/search?q={urllib.parse.quote(query)}&hl=en-IN&gl=IN&ceid=IN:en"
     headlines = []
     has_negative_news = False
@@ -227,7 +326,7 @@ def get_news_sentiment(symbol):
         pass
 
     res = {"ts": now, "headlines": headlines, "risk_flag": has_negative_news}
-    _news_cache[symbol] = res
+    _news_cache[cache_id] = res
     return res
 
 
@@ -281,6 +380,201 @@ def get_technical_and_vol_stats(a, rows, sym):
     fallback = {"date": today, "ema20": 0.0, "min_iv": 15.0, "max_iv": 45.0, "series": []}
     _historical_cache[sym] = fallback
     return fallback
+
+
+def fetch_nifty_top20_data():
+    """NIFTY Top 20 स्टॉक्स का लाइव LTP, Change%, EMA-20 और Trend निकालें।"""
+    with _scan_lock:
+        a, rows = api(), master()
+        token_map = {}
+        for sym in NIFTY_TOP_20:
+            try:
+                tok, _ = get_token_for_symbol(rows, sym)
+                token_map[tok] = sym
+            except ValueError:
+                continue
+
+        mkt = a.getMarketData("FULL", {"NSE": list(token_map.keys())})
+        fetched = (mkt.get("data") or {}).get("fetched", [])
+
+        results = []
+        for item in fetched:
+            tok = item.get("symbolToken")
+            sym = token_map.get(tok)
+            if not sym:
+                continue
+
+            ltp = float(item.get("ltp") or 0)
+            close_prev = float(item.get("close") or ltp)
+            change_pct = round(((ltp - close_prev) / close_prev) * 100, 2) if close_prev > 0 else 0.0
+
+            stats = get_technical_and_vol_stats(a, rows, sym)
+            ema20 = stats.get("ema20", 0.0)
+
+            if ema20 > 0:
+                if ltp > ema20 and change_pct >= 0:
+                    trend = "UPTREND"
+                elif ltp < ema20 and change_pct <= 0:
+                    trend = "DOWNTREND"
+                else:
+                    trend = "SIDEWAYS"
+            else:
+                trend = "UPTREND" if change_pct > 0 else "DOWNTREND"
+
+            results.append({
+                "symbol": sym,
+                "ltp": round(ltp, 2),
+                "change_pct": change_pct,
+                "ema20": ema20,
+                "trend": trend,
+            })
+
+    results.sort(key=lambda x: x["change_pct"], reverse=True)
+    return results
+
+
+def generate_and_send_morning_brief():
+    """सुबह 9:00 AM IST पर NIFTY Top 20 ब्रेथ, ताज़ा खबरें और AI Market Summary Telegram पर भेजें।"""
+    stocks = fetch_nifty_top20_data()
+    up_list = [s for s in stocks if s["trend"] == "UPTREND"]
+    down_list = [s for s in stocks if s["trend"] == "DOWNTREND"]
+    side_list = [s for s in stocks if s["trend"] == "SIDEWAYS"]
+
+    top_gainers = ", ".join(f"{s['symbol']} ({s['change_pct']:+.2f}%)" for s in stocks[:3]) or "N/A"
+    top_losers = ", ".join(f"{s['symbol']} ({s['change_pct']:+.2f}%)" for s in stocks[-3:]) or "N/A"
+
+    focus_syms = ["NIFTY 50"] + [s["symbol"] for s in stocks[:2]] + [s["symbol"] for s in stocks[-2:]]
+    news_snippets = []
+    for sym in dict.fromkeys(focus_syms):
+        info = get_news_sentiment(sym)
+        if info.get("headlines"):
+            news_snippets.append(f"{sym}: {info['headlines'][0]}")
+
+    news_block = "\n".join(f"• {h}" for h in news_snippets[:4]) or "• No major pre-market headlines."
+
+    ai_summary = "AI Summary unavailable (Set GEMINI_API_KEY in Render)."
+    if GEMINI_API_KEY:
+        prompt = (
+            f"You are an Indian stock market pre-market analyst at 9:00 AM IST before NSE opens.\n"
+            f"NIFTY Top 20 Trend Breadth: Uptrend={len(up_list)}, Downtrend={len(down_list)}, Sideways={len(side_list)}.\n"
+            f"Top Movers: {top_gainers} | Weakest: {top_losers}.\n"
+            f"Headlines:\n{news_block}\n"
+            f"Write a crisp 3-bullet Hinglish/English Morning Market Brief covering: "
+            f"(1) Overall Market Bias, (2) Key Sector/Stock Catalyst, (3) Option Selling / Intraday Strategy Tip."
+        )
+        try:
+            res = _call_gemini(prompt, max_tokens=180)
+            if res:
+                ai_summary = res
+        except Exception:
+            pass
+
+    today_label = dt.datetime.now(IST).strftime("%d %b %Y")
+    msg = (
+        f"☀️ *MORNING MARKET BRIEF ({today_label} | 09:00 AM IST)*\n\n"
+        f"📊 *NIFTY Top 20 Trend Breadth:*\n"
+        f"🟢 Uptrend: `{len(up_list)}` | 🔴 Downtrend: `{len(down_list)}` | 🟡 Sideways: `{len(side_list)}`\n"
+        f"🚀 *Leaders:* `{top_gainers}`\n"
+        f"📉 *Laggards:* `{top_losers}`\n\n"
+        f"📰 *Key Headlines:*\n{news_block}\n\n"
+        f"🧠 *AI Pre-Market Strategy:*\n{ai_summary}"
+    )
+
+    sent = send_telegram_raw(msg)
+    return {
+        "sent": sent,
+        "date": today_label,
+        "breadth": {"uptrend": len(up_list), "downtrend": len(down_list), "sideways": len(side_list)},
+        "headlines": news_snippets[:4],
+        "ai_summary": ai_summary,
+    }
+
+
+def _morning_brief_loop():
+    """बैकग्राउंड शेड्यूलर: सोमवार-शुक्रवार ठीक 09:00 AM IST पर Morning Brief भेजे।"""
+    global _last_brief_date
+    while True:
+        time.sleep(20)
+        try:
+            now_ist = dt.datetime.now(IST)
+            today_str = now_ist.date().isoformat()
+            if now_ist.weekday() < 5 and now_ist.hour == 9 and now_ist.minute <= 2:
+                if _last_brief_date != today_str:
+                    _last_brief_date = today_str
+                    generate_and_send_morning_brief()
+        except Exception as e:
+            print(f"Morning brief loop error: {e}")
+
+
+def _scan_watchlist_background(is_nse_open=True):
+    """मार्केट समय में वॉचलिस्ट के स्टॉक्स/कमोडिटीज स्कैन करके Bull vs Bear + Risk Verdict के साथ अलर्ट भेजे।"""
+    interval = AUTO_SIGNAL_INTERVAL if AUTO_SIGNAL_INTERVAL in (5, 15) else 5
+    candle_key = "FIVE_MINUTE" if interval == 5 else "FIFTEEN_MINUTE"
+    lookback_days = 20 if interval == 15 else 10
+    now = dt.datetime.now(IST)
+    start = now - dt.timedelta(days=lookback_days)
+
+    for symbol in AUTO_SIGNAL_WATCHLIST[:15]:
+        try:
+            with _scan_lock:
+                token, exchange = get_token_for_symbol(master(), symbol)
+                if exchange == "NSE" and not is_nse_open:
+                    continue
+
+                payload = api().getCandleData({
+                    "exchange": exchange,
+                    "symboltoken": token,
+                    "interval": candle_key,
+                    "fromdate": start.strftime("%Y-%m-%d %H:%M"),
+                    "todate": now.strftime("%Y-%m-%d %H:%M"),
+                })
+                time.sleep(1.1)
+
+            if not payload.get("status"):
+                continue
+
+            sig_data = signal_from_candles(payload.get("data") or [], now, interval)
+            if sig_data.get("signal") in ("BUY", "SELL"):
+                news_info = get_news_sentiment(symbol, exchange=exchange)
+                verdict = get_ai_reasoning_verdict(
+                    symbol, interval, sig_data, news_info.get("headlines", []), exchange=exchange
+                )
+                sig_data["ai_verdict"] = verdict
+                sig_data["risk_rating"] = _extract_risk_rating(verdict)
+                send_telegram_alert(symbol, interval, sig_data, source="AUTO", exchange=exchange)
+                log_bot(f"📡 Auto-Scan ({exchange}): {symbol} ({interval}m) -> {sig_data['signal']} [{sig_data['risk_rating']}]")
+        except Exception:
+            reset_session()
+            time.sleep(1.5)
+
+
+def _intraday_auto_scan_loop():
+    """बैकग्राउंड लूप: सोमवार-शुक्रवार 09:00 AM से 11:30 PM IST तक हर 5 मिनट पर वॉचलिस्ट स्कैन करे।"""
+    global _last_intraday_slot
+    while True:
+        time.sleep(10)
+        try:
+            now_ist = dt.datetime.now(IST)
+            if now_ist.weekday() >= 5:
+                continue
+
+            mins_from_midnight = now_ist.hour * 60 + now_ist.minute
+            if mins_from_midnight < 540 or mins_from_midnight > 1410:
+                continue
+
+            is_nse_open = 555 <= mins_from_midnight <= 930
+
+            if now_ist.minute % 5 == 0 and now_ist.second >= 8:
+                slot_id = now_ist.strftime("%Y-%m-%d %H:%M")
+                if _last_intraday_slot != slot_id:
+                    _last_intraday_slot = slot_id
+                    _scan_watchlist_background(is_nse_open=is_nse_open)
+        except Exception as e:
+            print(f"Intraday auto-scan loop error: {e}")
+
+
+threading.Thread(target=_morning_brief_loop, daemon=True).start()
+threading.Thread(target=_intraday_auto_scan_loop, daemon=True).start()
 
 
 def calculate_ivr_ivp(current_iv, stats):
@@ -516,44 +810,68 @@ app = FastAPI()
 
 
 @app.get("/health")
+def health():
+    return {
+        "status": "ok",
+        "time": dt.datetime.now(IST).isoformat(timespec="seconds"),
+        "auto_watchlist": AUTO_SIGNAL_WATCHLIST,
+        "skip_avoid_alerts": SKIP_AVOID_ALERTS,
+        "last_intraday_slot": _last_intraday_slot,
+    }
+
+
 @app.get("/api/test-ai-alert")
-def test_ai_alert(symbol: str = "RELIANCE", x_key: str = Header(default="")):
+def test_ai_alert(symbol: str = "CRUDEOIL", x_key: str = Header(default="")):
     if APP_TOKEN and x_key != APP_TOKEN:
         raise HTTPException(401, "galat password")
 
-    sym = symbol.strip().upper() or "RELIANCE"
-    news_info = get_news_sentiment(sym)
+    sym = symbol.strip().upper() or "CRUDEOIL"
+    exch = "MCX" if sym in ("CRUDEOIL", "NATURALGAS", "GOLD", "GOLDM", "SILVER", "SILVERM", "COPPER", "ZINC") else "NSE"
+    news_info = get_news_sentiment(sym, exchange=exch)
     headlines = news_info.get("headlines", [])
 
     sample_sig = {
         "candle_end_ist": dt.datetime.now(IST).isoformat(timespec="minutes"),
-        "close": 1320.50,
-        "ema20": 1325.00,
-        "atr14": 12.40,
+        "close": 5840.00 if exch == "MCX" else 1320.50,
+        "ema20": 5855.00 if exch == "MCX" else 1325.00,
+        "atr14": 28.50 if exch == "MCX" else 12.40,
         "vol_ratio": 1.65,
         "signal": "SELL",
-        "trailing_sl": 1339.10,
-        "target_2r": 1283.30,
+        "trailing_sl": 5882.75 if exch == "MCX" else 1339.10,
+        "target_2r": 5754.50 if exch == "MCX" else 1283.30,
     }
 
-    ai_verdict = get_ai_reasoning_verdict(sym, 5, sample_sig, headlines)
+    ai_verdict = get_ai_reasoning_verdict(sym, 5, sample_sig, headlines, exchange=exch)
+    risk_rating = _extract_risk_rating(ai_verdict)
     sample_sig["ai_verdict"] = ai_verdict
+    sample_sig["risk_rating"] = risk_rating
 
-    # हर टेस्ट पर नया मैसेज जाए, इसलिए पुरानी टेस्ट की को साफ करें
     test_key = f"{sym}_5_{sample_sig['candle_end_ist']}_SELL"
     _sent_alerts.discard(test_key)
-    send_telegram_alert(sym, 5, sample_sig)
+    send_telegram_alert(sym, 5, sample_sig, source="TEST", exchange=exch)
 
     return {
         "status": "sent",
         "symbol": sym,
+        "exchange": exch,
+        "risk_rating": risk_rating,
         "gemini_configured": bool(GEMINI_API_KEY),
         "telegram_configured": bool(TELEGRAM_TOKEN and TELEGRAM_CHAT_ID),
         "headlines_used": headlines,
         "ai_verdict": ai_verdict,
     }
-def health():
-    return {"status": "ok", "time": dt.datetime.now(IST).isoformat(timespec="seconds")}
+
+
+@app.get("/api/test-morning-brief")
+def test_morning_brief(x_key: str = Header(default="")):
+    if APP_TOKEN and x_key != APP_TOKEN:
+        raise HTTPException(401, "galat password")
+    try:
+        res = generate_and_send_morning_brief()
+        return {"status": "ok", **res}
+    except Exception as e:
+        reset_session()
+        raise HTTPException(500, f"Morning brief error: {str(e)[:150]}")
 
 
 @app.get("/api/nifty-top20")
@@ -562,54 +880,8 @@ def nifty_top20_tracker(x_key: str = Header(default="")):
         raise HTTPException(401, "galat password")
 
     try:
-        with _scan_lock:
-            a, rows = api(), master()
-            token_map = {}
-            for sym in NIFTY_TOP_20:
-                try:
-                    tok, _ = get_token_for_symbol(rows, sym)
-                    token_map[tok] = sym
-                except ValueError:
-                    continue
-
-            mkt = a.getMarketData("FULL", {"NSE": list(token_map.keys())})
-            fetched = (mkt.get("data") or {}).get("fetched", [])
-
-            results = []
-            for item in fetched:
-                tok = item.get("symbolToken")
-                sym = token_map.get(tok)
-                if not sym:
-                    continue
-
-                ltp = float(item.get("ltp") or 0)
-                close_prev = float(item.get("close") or ltp)
-                change_pct = round(((ltp - close_prev) / close_prev) * 100, 2) if close_prev > 0 else 0.0
-
-                stats = get_technical_and_vol_stats(a, rows, sym)
-                ema20 = stats.get("ema20", 0.0)
-
-                if ema20 > 0:
-                    if ltp > ema20 and change_pct >= 0:
-                        trend = "UPTREND"
-                    elif ltp < ema20 and change_pct <= 0:
-                        trend = "DOWNTREND"
-                    else:
-                        trend = "SIDEWAYS"
-                else:
-                    trend = "UPTREND" if change_pct > 0 else "DOWNTREND"
-
-                results.append({
-                    "symbol": sym,
-                    "ltp": round(ltp, 2),
-                    "change_pct": change_pct,
-                    "ema20": ema20,
-                    "trend": trend,
-                })
-
-        results.sort(key=lambda x: x["change_pct"], reverse=True)
+        results = fetch_nifty_top20_data()
         return {"updated_ist": dt.datetime.now(IST).strftime("%H:%M:%S"), "stocks": results}
-
     except Exception as e:
         reset_session()
         raise HTTPException(500, f"Nifty Top 20 fetch error: {str(e)[:150]}")
@@ -632,7 +904,7 @@ def scan(symbols: str = "NIFTY,BANKNIFTY", min_days: int = 3, x_key: str = Heade
 
 @app.get("/api/stock-signals")
 def stock_signals(
-    symbols: str = "RELIANCE,SBIN,INFY",
+    symbols: str = "RELIANCE,SBIN,CRUDEOIL,NATURALGAS",
     interval: int = 5,
     report_days: int = 0,
     x_key: str = Header(default=""),
@@ -644,7 +916,7 @@ def stock_signals(
 
     selected = list(dict.fromkeys(part.strip().upper() for part in symbols.split(",") if part.strip()))
     if not 1 <= len(selected) <= 10 or any(len(sym) > 30 for sym in selected):
-        raise HTTPException(422, "Supply 1 to 10 stock symbols")
+        raise HTTPException(422, "Supply 1 to 10 stock or commodity symbols")
 
     candle_intervals = {5: "FIVE_MINUTE", 15: "FIFTEEN_MINUTE"}
     if interval not in candle_intervals:
@@ -662,6 +934,7 @@ def stock_signals(
         try:
             with _scan_lock:
                 token, exchange = get_token_for_symbol(master(), symbol)
+                result["exchange"] = exchange
                 payload = api().getCandleData({
                     "exchange": exchange,
                     "symboltoken": token,
@@ -681,11 +954,13 @@ def stock_signals(
             else:
                 sig_data = signal_from_candles(payload.get("data") or [], now, interval)
                 if sig_data.get("signal") in ("BUY", "SELL"):
-                    news_info = get_news_sentiment(symbol)
-                    sig_data["ai_verdict"] = get_ai_reasoning_verdict(
-                        symbol, interval, sig_data, news_info.get("headlines", [])
+                    news_info = get_news_sentiment(symbol, exchange=exchange)
+                    verdict = get_ai_reasoning_verdict(
+                        symbol, interval, sig_data, news_info.get("headlines", []), exchange=exchange
                     )
-                    send_telegram_alert(symbol, interval, sig_data)
+                    sig_data["ai_verdict"] = verdict
+                    sig_data["risk_rating"] = _extract_risk_rating(verdict)
+                    send_telegram_alert(symbol, interval, sig_data, source="LIVE", exchange=exchange)
                 result.update(sig_data)
         except ValueError:
             result.update(signal="UNAVAILABLE", status="Invalid symbol or candle data")
@@ -703,7 +978,6 @@ def home():
 
 
 AUTO_TOP_N = int(os.getenv("AUTO_TOP_N", "20"))
-_scan_lock = threading.Lock()
 _auto_lock = threading.Lock()
 _auto = {"running": False, "done": 0, "total": 0, "updated": None, "ts": None, "picks": [], "errors": []}
 
