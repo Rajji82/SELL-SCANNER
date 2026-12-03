@@ -1,4 +1,4 @@
-"""Option-selling scanner (Angel One SmartAPI) with Paper Trading, Time Exit, Trailing SL, Spreads, News, Telegram Alerts & NIFTY Top 20 Tracker."""
+"""Option-selling scanner (Angel One SmartAPI) with Paper Trading, Time Exit, Trailing SL, Spreads, News, AI Reasoning, Telegram Alerts & NIFTY Top 20 Tracker."""
 import os, time, threading, math, json, datetime as dt, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 import requests, pyotp
@@ -17,6 +17,7 @@ TOTP_SECRET = os.environ.get("ANGEL_TOTP_SECRET", "")
 APP_TOKEN = os.getenv("APP_TOKEN", "")
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 
 DELTA_MIN, DELTA_MAX = 0.10, 0.25
 MAX_SPREAD_PCT = 5.0
@@ -39,6 +40,7 @@ _api = None
 _master = {"day": None, "rows": []}
 _historical_cache = {}
 _news_cache = {}
+_ai_verdict_cache = {}
 _sent_alerts = set()
 
 # Bot State with Paper Trading, Trailing SL & Time Exit
@@ -56,8 +58,50 @@ _bot_state = {
 }
 
 
+def get_ai_reasoning_verdict(symbol, interval, sig_data, headlines):
+    """Trading-R1 स्टाइल AI Reasoning: न्यूज़ और प्राइस डेटा से 2-लाइन का Verdict निकालें।"""
+    if not GEMINI_API_KEY:
+        return "AI Key not configured (Add GEMINI_API_KEY in Render)."
+
+    cache_key = f"{symbol}_{interval}_{sig_data.get('candle_end_ist')}_{sig_data.get('signal')}"
+    if cache_key in _ai_verdict_cache:
+        return _ai_verdict_cache[cache_key]
+
+    news_text = "; ".join(headlines[:3]) if headlines else "No major breaking news headlines found."
+    prompt = (
+        f"You are an intraday NSE equity analyst. Give a crisp 2-line Hinglish/English trading verdict "
+        f"for {symbol} ({interval}-min chart).\n"
+        f"Signal: {sig_data.get('signal')} | Close: {sig_data.get('close')} | EMA20: {sig_data.get('ema20')} | "
+        f"Volume Ratio: {sig_data.get('vol_ratio')}x | ATR14: {sig_data.get('atr14')}\n"
+        f"Latest News Headlines: {news_text}\n"
+        f"Format strictly in 2 short lines:\n"
+        f"1. Catalyst/Trend: [Why it is moving & news alignment]\n"
+        f"2. Conviction: [High/Medium/Low + key risk note]"
+    )
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    payload = json.dumps({
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 120}
+    }).encode("utf-8")
+
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+            verdict = body["candidates"][0]["content"]["parts"][0]["text"].strip()
+            # Markdown backticks या एक्स्ट्रा स्टार साफ करें ताकि Telegram पर एरर न आए
+            verdict = verdict.replace("`", "").replace("*", "")
+            _ai_verdict_cache[cache_key] = verdict
+            if len(_ai_verdict_cache) > 200:
+                _ai_verdict_cache.clear()
+            return verdict
+    except Exception as e:
+        return f"Technical {sig_data.get('signal')} with {sig_data.get('vol_ratio')}x volume (AI summary unavailable)."
+
+
 def send_telegram_alert(symbol, interval, data):
-    """BUY या SELL सिग्नल आने पर Telegram पर इंस्टेंट मैसेज भेजें।"""
+    """BUY या SELL सिग्नल आने पर AI Reasoning के साथ Telegram पर इंस्टेंट मैसेज भेजें।"""
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
         return
     if data.get("signal") not in ("BUY", "SELL"):
@@ -71,13 +115,15 @@ def send_telegram_alert(symbol, interval, data):
         _sent_alerts.clear()
 
     emoji = "🔴 SELL" if data["signal"] == "SELL" else "🟢 BUY"
+    ai_note = data.get("ai_verdict") or "Technical crossover confirmed."
     msg = (
         f"*{emoji} SIGNAL: {symbol} ({interval}m)*\n"
         f"🕒 Candle End: `{data.get('candle_end_ist')}`\n"
         f"💰 Close: `{data.get('close')}` | EMA20: `{data.get('ema20')}`\n"
         f"📊 Volume Ratio: `{data.get('vol_ratio', 'N/A')}x`\n"
         f"🛑 Trailing SL: `{data.get('trailing_sl')}`\n"
-        f"🎯 Target (1:2): `{data.get('target_2r')}`"
+        f"🎯 Target (1:2): `{data.get('target_2r')}`\n\n"
+        f"🧠 *AI Verdict:*\n{ai_note}"
     )
 
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
@@ -490,7 +536,6 @@ def nifty_top20_tracker(x_key: str = Header(default="")):
                 except ValueError:
                     continue
 
-            # एक ही बल्क कॉल में सभी 20 स्टॉक्स का लाइव LTP और Net Change लें
             mkt = a.getMarketData("FULL", {"NSE": list(token_map.keys())})
             fetched = (mkt.get("data") or {}).get("fetched", [])
 
@@ -505,7 +550,6 @@ def nifty_top20_tracker(x_key: str = Header(default="")):
                 close_prev = float(item.get("close") or ltp)
                 change_pct = round(((ltp - close_prev) / close_prev) * 100, 2) if close_prev > 0 else 0.0
 
-                # कैश्ड Daily EMA-20 निकालें
                 stats = get_technical_and_vol_stats(a, rows, sym)
                 ema20 = stats.get("ema20", 0.0)
 
@@ -527,7 +571,6 @@ def nifty_top20_tracker(x_key: str = Header(default="")):
                     "trend": trend,
                 })
 
-        # टॉप गेनर्स से टॉप लूज़र्स के क्रम में सॉर्ट करें
         results.sort(key=lambda x: x["change_pct"], reverse=True)
         return {"updated_ist": dt.datetime.now(IST).strftime("%H:%M:%S"), "stocks": results}
 
@@ -601,8 +644,13 @@ def stock_signals(
                     result.update(history=history, status="OK")
             else:
                 sig_data = signal_from_candles(payload.get("data") or [], now, interval)
+                if sig_data.get("signal") in ("BUY", "SELL"):
+                    news_info = get_news_sentiment(symbol)
+                    sig_data["ai_verdict"] = get_ai_reasoning_verdict(
+                        symbol, interval, sig_data, news_info.get("headlines", [])
+                    )
+                    send_telegram_alert(symbol, interval, sig_data)
                 result.update(sig_data)
-                send_telegram_alert(symbol, interval, sig_data)
         except ValueError:
             result.update(signal="UNAVAILABLE", status="Invalid symbol or candle data")
         except Exception:
