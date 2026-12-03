@@ -516,6 +516,42 @@ app = FastAPI()
 
 
 @app.get("/health")
+@app.get("/api/test-ai-alert")
+def test_ai_alert(symbol: str = "RELIANCE", x_key: str = Header(default="")):
+    if APP_TOKEN and x_key != APP_TOKEN:
+        raise HTTPException(401, "galat password")
+
+    sym = symbol.strip().upper() or "RELIANCE"
+    news_info = get_news_sentiment(sym)
+    headlines = news_info.get("headlines", [])
+
+    sample_sig = {
+        "candle_end_ist": dt.datetime.now(IST).isoformat(timespec="minutes"),
+        "close": 1320.50,
+        "ema20": 1325.00,
+        "atr14": 12.40,
+        "vol_ratio": 1.65,
+        "signal": "SELL",
+        "trailing_sl": 1339.10,
+        "target_2r": 1283.30,
+    }
+
+    ai_verdict = get_ai_reasoning_verdict(sym, 5, sample_sig, headlines)
+    sample_sig["ai_verdict"] = ai_verdict
+
+    # हर टेस्ट पर नया मैसेज जाए, इसलिए पुरानी टेस्ट की को साफ करें
+    test_key = f"{sym}_5_{sample_sig['candle_end_ist']}_SELL"
+    _sent_alerts.discard(test_key)
+    send_telegram_alert(sym, 5, sample_sig)
+
+    return {
+        "status": "sent",
+        "symbol": sym,
+        "gemini_configured": bool(GEMINI_API_KEY),
+        "telegram_configured": bool(TELEGRAM_TOKEN and TELEGRAM_CHAT_ID),
+        "headlines_used": headlines,
+        "ai_verdict": ai_verdict,
+    }
 def health():
     return {"status": "ok", "time": dt.datetime.now(IST).isoformat(timespec="seconds")}
 
