@@ -158,6 +158,16 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
 .news-ticker b { color: var(--ink); }
 .tv-frame-wrap { height: 360px; border-radius: 8px; overflow: hidden; margin-top: 10px; display: none; border: 1px solid var(--border); }
 
+/* AI Verdict Card */
+.ai-verdict-box {
+  background: linear-gradient(135deg, rgba(56, 97, 251, 0.12), rgba(121, 40, 202, 0.12));
+  border: 1px solid rgba(56, 97, 251, 0.45);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  display: none;
+}
+
 /* Data Tables (Top 20 & Intraday Signals) */
 .trend-table-wrap {
   background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
@@ -388,7 +398,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     <div id="top20_chart_box" class="tv-frame-wrap" style="margin-top:16px;"></div>
   </div>
 
-  <!-- TAB 3: INTRADAY SIGNALS (5m / 15m EMA20 + VOLUME + ATR SL) + 15m HIT/MISS REPORT -->
+  <!-- TAB 3: INTRADAY SIGNALS (5m / 15m EMA20 + VOLUME + ATR SL) + AI VERDICT + 15m REPORT -->
   <div id="view_signals" style="display:none;">
     <div class="toolbar">
       <div class="input-group">
@@ -404,9 +414,12 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     </div>
 
     <div style="font-size:12px;color:var(--mute);margin-bottom:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-      <span>Criteria: EMA-20 Crossover + Volume &ge; 1.2x + ATR(14) SL <b style="color:var(--ok);margin-left:6px;">🟢 Auto-Refresh: ON (60s)</b></span>
+      <span>Criteria: EMA-20 Crossover + Volume &ge; 1.2x + ATR(14) SL + AI News Verdict <b style="color:var(--ok);margin-left:6px;">🟢 Auto-Refresh: ON (60s)</b></span>
       <span id="sig_as_of" style="font-family:var(--font-mono);color:var(--accent);"></span>
     </div>
+
+    <!-- Trading-R1 Style AI Reasoning Verdict Box -->
+    <div id="ai_verdict_box" class="ai-verdict-box"></div>
 
     <div class="trend-table-wrap">
       <table class="trend-table">
@@ -426,7 +439,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
         <tbody id="sig_body">
           <tr>
             <td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">
-              "Scan Signals" पर क्लिक करें (BUY/SELL सिग्नल आने पर Telegram पर भी अलर्ट जाएगा)...
+              "Scan Signals" पर क्लिक करें (BUY/SELL सिग्नल आने पर AI Reasoning के साथ Telegram अलर्ट जाएगा)...
             </td>
           </tr>
         </tbody>
@@ -680,7 +693,7 @@ function openTop20Chart(symbol) {
   wrap.scrollIntoView({ behavior: "smooth" });
 }
 
-// Intraday Stock Signals Logic (/api/stock-signals)
+// Intraday Stock Signals Logic (/api/stock-signals + AI Reasoning Verdict)
 async function loadStockSignals(isSilent = false) {
   if (isRefreshingTab) return;
   const syms = $('sig_syms').value.trim();
@@ -690,11 +703,12 @@ async function loadStockSignals(isSilent = false) {
   isRefreshingTab = true;
   const btn = $('btn_sig');
   const tbody = $('sig_body');
+  const aiBox = $('ai_verdict_box');
 
   btn.disabled = true;
   btn.textContent = isSilent ? "⏳ Auto-scanning..." : "⏳ Scanning...";
   if (!isSilent) {
-    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">कैंडल्स, Volume Ratio और ATR(14) कैलकुलेट हो रहे हैं...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">कैंडल्स, Volume Ratio, ATR(14) और AI Verdict निकाले जा रहे हैं...</td></tr>';
   }
 
   try {
@@ -714,6 +728,8 @@ async function loadStockSignals(isSilent = false) {
     $('sig_as_of').textContent = d.as_of_ist ? `As of: ${d.as_of_ist}` : "";
 
     let rowsHtml = '';
+    let aiVerdictsHtml = '';
+
     for (const s of (d.results || [])) {
       let sigBadge = '';
       if (s.signal === "BUY") {
@@ -724,6 +740,17 @@ async function loadStockSignals(isSilent = false) {
         sigBadge = '<span class="tag tag-warn">🟡 WAIT</span>';
       } else {
         sigBadge = `<span class="tag tag-blue">${esc(s.signal || 'N/A')}</span>`;
+      }
+
+      if (s.ai_verdict && (s.signal === "BUY" || s.signal === "SELL")) {
+        const badgeColor = s.signal === "BUY" ? "var(--ok)" : "var(--danger)";
+        aiVerdictsHtml += `
+          <div style="margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.08);">
+            <div style="font-weight:700;color:${badgeColor};font-size:13px;margin-bottom:3px;">
+              🧠 AI Reasoning Verdict — ${esc(s.symbol)} (${esc(s.signal)})
+            </div>
+            <div style="font-size:12.5px;color:var(--ink);white-space:pre-line;">${esc(s.ai_verdict)}</div>
+          </div>`;
       }
 
       const closeTxt = s.close != null ? `₹${Number(s.close).toFixed(2)}` : "-";
@@ -752,6 +779,13 @@ async function loadStockSignals(isSilent = false) {
             <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="openSignalChart('${esc(s.symbol)}')">📊 Chart</button>
           </td>
         </tr>`;
+    }
+
+    if (aiVerdictsHtml) {
+      aiBox.style.display = "block";
+      aiBox.innerHTML = aiVerdictsHtml;
+    } else {
+      aiBox.style.display = "none";
     }
 
     tbody.innerHTML = rowsHtml || '<tr><td colspan="9" style="text-align:center;padding:20px;">No results returned.</td></tr>';
