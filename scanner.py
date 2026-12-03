@@ -1,4 +1,4 @@
-"""Option-selling & Intraday scanner (Angel One SmartAPI) supporting NSE Equities, NFO Options, and MCX Commodities (FUTCOM) with TradingAgents-style Bull vs Bear + Risk Manager AI Verdict, Telegram Alerts, NIFTY Top 20 Tracker, 9:00 AM Morning Brief & 9:00 AM - 11:30 PM 5-Min Auto-Scanner."""
+"""Option-selling & Intraday scanner (Angel One SmartAPI) supporting NSE Equities, NFO Options, MCX Commodities (FUTCOM), and Custom 15m RSI+EMA25 Strategy with TradingAgents-style Bull vs Bear + Risk Manager AI Verdict, Telegram Alerts, NIFTY Top 20 Tracker, 9:00 AM Morning Brief & 9:00 AM - 11:30 PM Auto-Scanner."""
 import os, time, threading, math, json, datetime as dt, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 import requests, pyotp
@@ -33,6 +33,11 @@ AUTO_SIGNAL_WATCHLIST = [
 ]
 AUTO_SIGNAL_INTERVAL = int(os.getenv("AUTO_SIGNAL_INTERVAL", "5"))
 
+# कस्टम 15-मिनट स्ट्रैटेजी बैकग्राउंड ऑटो-स्कैनर सेटिंग्स
+ENABLE_CUSTOM_15M_AUTO = os.getenv("ENABLE_CUSTOM_15M_AUTO", "true").lower() in ("1", "true", "yes")
+CUSTOM_15M_TOLERANCE = float(os.getenv("CUSTOM_15M_TOLERANCE", "0.0"))
+CUSTOM_15M_FIRST_ONLY = os.getenv("CUSTOM_15M_FIRST_ONLY", "false").lower() in ("1", "true", "yes")
+
 DELTA_MIN, DELTA_MAX = 0.10, 0.25
 MAX_SPREAD_PCT = 5.0
 MIN_OI, MIN_VOL = 1000, 100
@@ -60,15 +65,20 @@ _sent_alerts = set()
 _last_brief_date = None
 _last_intraday_slot = None
 
-# Bot State with Paper Trading, Trailing SL & Time Exit
+# Bot State with Paper Trading, Trailing SL, Time Exit & Kill Switch
 _bot_lock = threading.Lock()
 _bot_state = {
     "enabled": False,
     "paper_mode": True,
     "target_profit": 1500.0,
     "max_loss": 3000.0,
+    "max_loss_per_trade": 1200.0,
+    "daily_loss_limit": 2000.0,
     "trail_trigger": 1000.0,
     "time_exit": "15:20",
+    "total_realized_pnl": 0.0,
+    "trade_count_today": 0,
+    "kill_switch_triggered": False,
     "active_trade": None,
     "history": [],
     "logs": []
@@ -96,7 +106,7 @@ def get_ai_reasoning_verdict(symbol, interval, sig_data, headlines, exchange="NS
     """TradingAgents स्टाइल Multi-Agent Analysis: Bull Case vs Bear Case + Risk Manager Verdict."""
     if not GEMINI_API_KEY:
         return (
-            "🐂 Bull Case: Technical crossover detected.\n"
+            "🐂 Bull Case: Technical setup detected.\n"
             "🐻 Bear Case: AI key missing for deep news check.\n"
             "⚖️ Risk Verdict: MEDIUM (Add GEMINI_API_KEY in Render)"
         )
@@ -108,10 +118,16 @@ def get_ai_reasoning_verdict(symbol, interval, sig_data, headlines, exchange="NS
     news_text = "; ".join(headlines[:3]) if headlines else "No major breaking news headlines found."
     asset_label = "MCX commodity futures" if exchange == "MCX" else "NSE equity"
 
+    extra_metrics = ""
+    if "rsi14" in sig_data:
+        extra_metrics = f" | RSI14={sig_data.get('rsi14')} | EMA25={sig_data.get('ema25')} | Candle={sig_data.get('open_relation')}"
+    else:
+        extra_metrics = f" | EMA20={sig_data.get('ema20')}"
+
     prompt = (
         f"You are a 3-agent trading committee (Bull Researcher, Bear Researcher, Risk Manager) analyzing "
         f"{symbol} ({asset_label}, {interval}-min chart) for an intraday {sig_data.get('signal')} signal.\n"
-        f"Metrics: Close={sig_data.get('close')} | EMA20={sig_data.get('ema20')} | "
+        f"Metrics: Close={sig_data.get('close')}{extra_metrics} | "
         f"Volume Ratio={sig_data.get('vol_ratio')}x | ATR14={sig_data.get('atr14')} | "
         f"Trailing SL={sig_data.get('trailing_sl')} | Target 2R={sig_data.get('target_2r')}\n"
         f"Latest News Headlines: {news_text}\n\n"
@@ -132,7 +148,7 @@ def get_ai_reasoning_verdict(symbol, interval, sig_data, headlines, exchange="NS
         pass
 
     return (
-        f"🐂 Bull Case: {sig_data.get('signal')} crossover confirmed with {sig_data.get('vol_ratio')}x volume.\n"
+        f"🐂 Bull Case: {sig_data.get('signal')} setup confirmed with {sig_data.get('vol_ratio')}x volume.\n"
         f"🐻 Bear Case: AI service timeout; watch ATR volatility (₹{sig_data.get('atr14')}).\n"
         f"⚖️ Risk Verdict: MEDIUM - Trade with strict Trailing SL at ₹{sig_data.get('trailing_sl')}."
     )
@@ -204,11 +220,16 @@ def send_telegram_alert(symbol, interval, data, source="LIVE", exchange="NSE"):
     exch_badge = "🛢️ MCX" if exchange == "MCX" else "📈 NSE"
     rating_badge = {"HIGH": "🟢 HIGH CONVICTION", "MEDIUM": "🟡 MEDIUM CAUTION", "AVOID": "🔴 AVOID / TRAP"}.get(risk_rating, risk_rating)
 
+    if "rsi14" in data:
+        ind_line = f"💰 Close: `{data.get('close')}` | EMA25: `{data.get('ema25')}` | RSI: `{data.get('rsi14')}` (`{data.get('open_relation')}`)\n"
+    else:
+        ind_line = f"💰 Close: `{data.get('close')}` | EMA20: `{data.get('ema20')}`\n"
+
     msg = (
         f"*{tag} ({exch_badge}) | {emoji}: {symbol} ({interval}m)*\n"
         f"🏅 *Rating:* `{rating_badge}`\n"
         f"🕒 Candle End: `{data.get('candle_end_ist')}`\n"
-        f"💰 Close: `{data.get('close')}` | EMA20: `{data.get('ema20')}`\n"
+        f"{ind_line}"
         f"📊 Volume Ratio: `{data.get('vol_ratio', 'N/A')}x`\n"
         f"🛑 Trailing SL: `{data.get('trailing_sl')}`\n"
         f"🎯 Target (1:2): `{data.get('target_2r')}`\n\n"
@@ -506,13 +527,153 @@ def _morning_brief_loop():
             print(f"Morning brief loop error: {e}")
 
 
-def _scan_watchlist_background(is_nse_open=True):
-    """मार्केट समय में वॉचलिस्ट के स्टॉक्स/कमोडिटीज स्कैन करके Bull vs Bear + Risk Verdict के साथ अलर्ट भेजे।"""
+# ---- Custom 15-Minute Strategy (RSI 14 + EMA 25 + Open=Low/High) ----
+def _calc_wilder_rsi(closes, period=14):
+    """Wilder's Smoothing से RSI(14) कैलकुलेट करें (TradingView जैसा सटीक)।"""
+    if len(closes) <= period:
+        return None
+    deltas = [closes[i] - closes[i - 1] for i in range(1, len(closes))]
+    gains = [max(d, 0.0) for d in deltas]
+    losses = [abs(min(d, 0.0)) for d in deltas]
+
+    avg_gain = sum(gains[:period]) / period
+    avg_loss = sum(losses[:period]) / period
+
+    for i in range(period, len(deltas)):
+        avg_gain = ((avg_gain * (period - 1)) + gains[i]) / period
+        avg_loss = ((avg_loss * (period - 1)) + losses[i]) / period
+
+    if avg_loss == 0:
+        return 100.0
+    rs = avg_gain / avg_loss
+    return round(100.0 - (100.0 / (1.0 + rs)), 2)
+
+
+def _calc_ema_last(closes, period=25):
+    """दिए गए क्लोज़ प्राइस से ताज़ा EMA(25) निकालें।"""
+    if len(closes) < period:
+        return None
+    k = 2.0 / (period + 1)
+    ema = sum(closes[:period]) / period
+    for price in closes[period:]:
+        ema = (price * k) + (ema * (1.0 - k))
+    return round(ema, 2)
+
+
+def evaluate_custom_15m_strategy(candles, now_ist, tolerance_pct=0.0, first_candle_only=False):
+    """
+    Custom 15-Min Strategy:
+    BUY : RSI(14) > 58 AND Open == Low (within tolerance) AND Close > EMA(25)
+    SELL: RSI(14) < 40 AND Open == High (within tolerance) AND Close < EMA(25)
+    """
+    if not candles or len(candles) < 30:
+        return {"signal": "UNAVAILABLE", "status": "Insufficient 15m candles"}
+
+    closed = []
+    for c in candles:
+        ts = dt.datetime.fromisoformat(str(c[0]))
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=IST)
+        else:
+            ts = ts.astimezone(IST)
+        candle_end = ts + dt.timedelta(minutes=15)
+        if candle_end <= now_ist:
+            closed.append((ts, candle_end, float(c[1]), float(c[2]), float(c[3]), float(c[4]), float(c[5])))
+
+    if len(closed) < 30:
+        return {"signal": "UNAVAILABLE", "status": "Not enough closed candles"}
+
+    target_idx = len(closed) - 1
+    if first_candle_only:
+        today_date = now_ist.date()
+        first_indices = [
+            i for i, row in enumerate(closed)
+            if row[0].date() == today_date and row[0].hour == 9 and row[0].minute == 15
+        ]
+        if not first_indices:
+            return {"signal": "WAIT", "status": "Today's 09:15-09:30 candle not closed yet"}
+        target_idx = first_indices[-1]
+
+    sub_candles = closed[:target_idx + 1]
+    closes = [r[5] for r in sub_candles]
+    vols = [r[6] for r in sub_candles]
+
+    rsi14 = _calc_wilder_rsi(closes, 14)
+    ema25 = _calc_ema_last(closes, 25)
+    if rsi14 is None or ema25 is None:
+        return {"signal": "UNAVAILABLE", "status": "Indicator warmup incomplete"}
+
+    ts_start, ts_end, o, h, l, c, v = sub_candles[-1]
+    tol_val = o * (tolerance_pct / 100.0)
+
+    is_open_low = abs(o - l) <= tol_val
+    is_open_high = abs(h - o) <= tol_val
+
+    avg_vol = (sum(vols[-21:-1]) / 20.0) if len(vols) >= 21 else (sum(vols) / len(vols))
+    vol_ratio = round(v / avg_vol, 2) if avg_vol > 0 else 1.0
+
+    trs = []
+    for i in range(max(1, len(sub_candles) - 14), len(sub_candles)):
+        prev_c = sub_candles[i - 1][5]
+        cur_h, cur_l = sub_candles[i][3], sub_candles[i][4]
+        trs.append(max(cur_h - cur_l, abs(cur_h - prev_c), abs(cur_l - prev_c)))
+    atr14 = round(sum(trs) / len(trs), 2) if trs else round(h - l, 2)
+
+    signal = "WAIT"
+    reasons = []
+    if rsi14 > 58 and is_open_low and c > ema25:
+        signal = "BUY"
+        reasons.append("RSI>58, Open=Low, Close>EMA25")
+    elif rsi14 < 40 and is_open_high and c < ema25:
+        signal = "SELL"
+        reasons.append("RSI<40, Open=High, Close<EMA25")
+    else:
+        if is_open_low:
+            reasons.append("Open=Low ✅")
+        elif is_open_high:
+            reasons.append("Open=High ✅")
+        else:
+            reasons.append("No O=L/O=H")
+
+    if signal == "BUY":
+        sl_price = round(min(l, c - atr14), 2)
+        risk = max(c - sl_price, atr14 * 0.5)
+        target_2r = round(c + (2 * risk), 2)
+    elif signal == "SELL":
+        sl_price = round(max(h, c + atr14), 2)
+        risk = max(sl_price - c, atr14 * 0.5)
+        target_2r = round(c - (2 * risk), 2)
+    else:
+        sl_price = None
+        target_2r = None
+
+    return {
+        "signal": signal,
+        "candle_start_ist": ts_start.strftime("%H:%M"),
+        "candle_end_ist": ts_end.isoformat(timespec="minutes"),
+        "open": round(o, 2),
+        "high": round(h, 2),
+        "low": round(l, 2),
+        "close": round(c, 2),
+        "rsi14": rsi14,
+        "ema25": ema25,
+        "open_relation": "OPEN=LOW" if is_open_low else ("OPEN=HIGH" if is_open_high else "WICK"),
+        "vol_ratio": vol_ratio,
+        "atr14": atr14,
+        "trailing_sl": sl_price,
+        "target_2r": target_2r,
+        "status": ", ".join(reasons) if reasons else "Scanned",
+    }
+
+
+def _scan_watchlist_background(is_nse_open=True, run_custom_15m=False):
+    """वॉचलिस्ट स्कैनर: रेगुलर 5m/15m सिग्नल और कस्टम 15m स्ट्रैटेजी (RSI+EMA25+O=L/H) दोनों को चेक करे।"""
     interval = AUTO_SIGNAL_INTERVAL if AUTO_SIGNAL_INTERVAL in (5, 15) else 5
     candle_key = "FIVE_MINUTE" if interval == 5 else "FIFTEEN_MINUTE"
     lookback_days = 20 if interval == 15 else 10
     now = dt.datetime.now(IST)
     start = now - dt.timedelta(days=lookback_days)
+    start_15m = now - dt.timedelta(days=15)
 
     for symbol in AUTO_SIGNAL_WATCHLIST[:15]:
         try:
@@ -530,19 +691,51 @@ def _scan_watchlist_background(is_nse_open=True):
                 })
                 time.sleep(1.1)
 
-            if not payload.get("status"):
-                continue
+                payload_15m = None
+                if run_custom_15m and ENABLE_CUSTOM_15M_AUTO:
+                    if candle_key == "FIFTEEN_MINUTE":
+                        payload_15m = payload
+                    else:
+                        payload_15m = api().getCandleData({
+                            "exchange": exchange,
+                            "symboltoken": token,
+                            "interval": "FIFTEEN_MINUTE",
+                            "fromdate": start_15m.strftime("%Y-%m-%d %H:%M"),
+                            "todate": now.strftime("%Y-%m-%d %H:%M"),
+                        })
+                        time.sleep(1.1)
 
-            sig_data = signal_from_candles(payload.get("data") or [], now, interval)
-            if sig_data.get("signal") in ("BUY", "SELL"):
-                news_info = get_news_sentiment(symbol, exchange=exchange)
-                verdict = get_ai_reasoning_verdict(
-                    symbol, interval, sig_data, news_info.get("headlines", []), exchange=exchange
+            # 1) रेगुलर इंट्राडे सिग्नल चेक
+            if payload.get("status"):
+                sig_data = signal_from_candles(payload.get("data") or [], now, interval)
+                if sig_data.get("signal") in ("BUY", "SELL"):
+                    news_info = get_news_sentiment(symbol, exchange=exchange)
+                    verdict = get_ai_reasoning_verdict(
+                        symbol, interval, sig_data, news_info.get("headlines", []), exchange=exchange
+                    )
+                    sig_data["ai_verdict"] = verdict
+                    sig_data["risk_rating"] = _extract_risk_rating(verdict)
+                    send_telegram_alert(symbol, interval, sig_data, source="AUTO", exchange=exchange)
+                    log_bot(f"📡 Auto-Scan ({exchange}): {symbol} ({interval}m) -> {sig_data['signal']} [{sig_data['risk_rating']}]")
+
+            # 2) कस्टम 15-मिनट स्ट्रैटेजी (RSI>58/40 + EMA25 + Open=Low/High) चेक
+            if payload_15m and payload_15m.get("status"):
+                cust_sig = evaluate_custom_15m_strategy(
+                    payload_15m.get("data") or [],
+                    now,
+                    tolerance_pct=CUSTOM_15M_TOLERANCE,
+                    first_candle_only=CUSTOM_15M_FIRST_ONLY,
                 )
-                sig_data["ai_verdict"] = verdict
-                sig_data["risk_rating"] = _extract_risk_rating(verdict)
-                send_telegram_alert(symbol, interval, sig_data, source="AUTO", exchange=exchange)
-                log_bot(f"📡 Auto-Scan ({exchange}): {symbol} ({interval}m) -> {sig_data['signal']} [{sig_data['risk_rating']}]")
+                if cust_sig.get("signal") in ("BUY", "SELL"):
+                    news_info = get_news_sentiment(symbol, exchange=exchange)
+                    verdict = get_ai_reasoning_verdict(
+                        symbol, 15, cust_sig, news_info.get("headlines", []), exchange=exchange
+                    )
+                    cust_sig["ai_verdict"] = verdict
+                    cust_sig["risk_rating"] = _extract_risk_rating(verdict)
+                    send_telegram_alert(f"{symbol} [15m-STRAT]", 15, cust_sig, source="AUTO", exchange=exchange)
+                    log_bot(f"🎯 15m-Strat ({exchange}): {symbol} -> {cust_sig['signal']} [{cust_sig['risk_rating']}]")
+
         except Exception:
             reset_session()
             time.sleep(1.5)
@@ -568,7 +761,8 @@ def _intraday_auto_scan_loop():
                 slot_id = now_ist.strftime("%Y-%m-%d %H:%M")
                 if _last_intraday_slot != slot_id:
                     _last_intraday_slot = slot_id
-                    _scan_watchlist_background(is_nse_open=is_nse_open)
+                    is_15m_close = (now_ist.minute % 15 == 0)
+                    _scan_watchlist_background(is_nse_open=is_nse_open, run_custom_15m=is_15m_close)
         except Exception as e:
             print(f"Intraday auto-scan loop error: {e}")
 
@@ -749,7 +943,7 @@ def scan_symbol(sym, min_days=3):
     }
 
 
-# ---- Background Auto Bot Loop (Paper Trade, Trailing SL & Time Exit) ----
+# ---- Background Auto Bot Loop (Paper Trade, Trailing SL, Time Exit & Kill Switch) ----
 def _bot_monitor_loop():
     while True:
         time.sleep(3)
@@ -796,10 +990,19 @@ def _close_active_trade(reason="MANUAL"):
         tr = _bot_state["active_trade"]
         if not tr:
             return
+        pnl = float(tr.get("current_pnl") or 0.0)
         tr["exit_time"] = dt.datetime.now(IST).strftime("%H:%M:%S")
         tr["reason"] = reason
         _bot_state["history"].insert(0, tr)
         _bot_state["active_trade"] = None
+        _bot_state["total_realized_pnl"] = round(_bot_state["total_realized_pnl"] + pnl, 2)
+        _bot_state["trade_count_today"] += 1
+
+        if _bot_state["total_realized_pnl"] <= -abs(_bot_state["daily_loss_limit"]):
+            _bot_state["kill_switch_triggered"] = True
+            _bot_state["enabled"] = False
+            log_bot(f"🚨 KILL SWITCH TRIGGERED: Daily P&L ₹{_bot_state['total_realized_pnl']} breached limit!")
+
         log_bot(f"🚪 Trade Closed: {tr['contract']} | Reason: {reason}")
 
 
@@ -815,6 +1018,7 @@ def health():
         "status": "ok",
         "time": dt.datetime.now(IST).isoformat(timespec="seconds"),
         "auto_watchlist": AUTO_SIGNAL_WATCHLIST,
+        "custom_15m_auto": ENABLE_CUSTOM_15M_AUTO,
         "skip_avoid_alerts": SKIP_AVOID_ALERTS,
         "last_intraday_slot": _last_intraday_slot,
     }
@@ -972,6 +1176,67 @@ def stock_signals(
     return {"as_of_ist": now.isoformat(timespec="seconds"), "results": results}
 
 
+@app.get("/api/custom-strategy")
+def custom_strategy_scan(
+    symbols: str = "RELIANCE,SBIN,INFY,HDFCBANK,CRUDEOIL,NATURALGAS",
+    tolerance: float = 0.0,
+    first_only: bool = False,
+    x_key: str = Header(default=""),
+):
+    if APP_TOKEN and x_key != APP_TOKEN:
+        raise HTTPException(401, "Invalid scanner access token")
+
+    selected = list(dict.fromkeys(part.strip().upper() for part in symbols.split(",") if part.strip()))
+    if not 1 <= len(selected) <= 15:
+        raise HTTPException(422, "Supply 1 to 15 symbols")
+
+    now = dt.datetime.now(IST)
+    start = now - dt.timedelta(days=15)
+    results = []
+
+    for symbol in selected:
+        item = {"symbol": symbol, "interval": "15 min"}
+        try:
+            with _scan_lock:
+                token, exchange = get_token_for_symbol(master(), symbol)
+                item["exchange"] = exchange
+                payload = api().getCandleData({
+                    "exchange": exchange,
+                    "symboltoken": token,
+                    "interval": "FIFTEEN_MINUTE",
+                    "fromdate": start.strftime("%Y-%m-%d %H:%M"),
+                    "todate": now.strftime("%Y-%m-%d %H:%M"),
+                })
+                time.sleep(1.1)
+
+            if not payload.get("status"):
+                item.update(signal="UNAVAILABLE", status="Candle fetch failed")
+            else:
+                sig_data = evaluate_custom_15m_strategy(
+                    payload.get("data") or [],
+                    now,
+                    tolerance_pct=max(0.0, min(1.0, tolerance)),
+                    first_candle_only=first_only,
+                )
+                if sig_data.get("signal") in ("BUY", "SELL"):
+                    news_info = get_news_sentiment(symbol, exchange=exchange)
+                    verdict = get_ai_reasoning_verdict(
+                        symbol, 15, sig_data, news_info.get("headlines", []), exchange=exchange
+                    )
+                    sig_data["ai_verdict"] = verdict
+                    sig_data["risk_rating"] = _extract_risk_rating(verdict)
+                    send_telegram_alert(f"{symbol} [15m-STRAT]", 15, sig_data, source="LIVE", exchange=exchange)
+                item.update(sig_data)
+        except ValueError:
+            item.update(signal="UNAVAILABLE", status="Symbol not found")
+        except Exception:
+            reset_session()
+            item.update(signal="UNAVAILABLE", status="API error")
+        results.append(item)
+
+    return {"as_of_ist": now.isoformat(timespec="seconds"), "results": results}
+
+
 @app.get("/")
 def home():
     return FileResponse(os.path.join(os.path.dirname(__file__), "index.html"))
@@ -1052,6 +1317,8 @@ class BotSettings(BaseModel):
     enabled: bool
     paper_mode: bool
     target_profit: float
+    max_loss_per_trade: float = 1200.0
+    daily_loss_limit: float = 2000.0
     trail_trigger: float
     time_exit: str
 
@@ -1061,13 +1328,27 @@ def update_bot_settings(s: BotSettings, x_key: str = Header(default="")):
     if APP_TOKEN and x_key != APP_TOKEN:
         raise HTTPException(401, "galat password")
     with _bot_lock:
+        if _bot_state["kill_switch_triggered"] and s.enabled:
+            raise HTTPException(400, "Kill switch active! Pehle override karein.")
         _bot_state["enabled"] = s.enabled
         _bot_state["paper_mode"] = s.paper_mode
         _bot_state["target_profit"] = s.target_profit
+        _bot_state["max_loss_per_trade"] = s.max_loss_per_trade
+        _bot_state["daily_loss_limit"] = s.daily_loss_limit
         _bot_state["trail_trigger"] = s.trail_trigger
         _bot_state["time_exit"] = s.time_exit
-        log_bot(f"⚙️ Settings updated: PaperMode={s.paper_mode}, Target=₹{s.target_profit}, Trail=₹{s.trail_trigger}, Exit={s.time_exit}")
+        log_bot(f"⚙️ Settings updated: PaperMode={s.paper_mode}, Target=₹{s.target_profit}, DailyLimit=₹{s.daily_loss_limit}, Trail=₹{s.trail_trigger}, Exit={s.time_exit}")
     return {"status": "success", "settings": _bot_state}
+
+
+@app.post("/api/bot/reset_kill_switch")
+def reset_kill_switch(x_key: str = Header(default="")):
+    if APP_TOKEN and x_key != APP_TOKEN:
+        raise HTTPException(401, "galat password")
+    with _bot_lock:
+        _bot_state["kill_switch_triggered"] = False
+        log_bot("🔓 Kill Switch manually overridden by user.")
+    return {"status": "success"}
 
 
 @app.post("/api/bot/execute")
@@ -1075,6 +1356,8 @@ def execute_trade_pick(pick: dict, x_key: str = Header(default="")):
     if APP_TOKEN and x_key != APP_TOKEN:
         raise HTTPException(401, "galat password")
     with _bot_lock:
+        if _bot_state["kill_switch_triggered"]:
+            return {"status": "error", "message": "Kill Switch active hai! Pehle Force Override karein."}
         if _bot_state["active_trade"]:
             return {"status": "error", "message": "Pehle se 1 active trade chal raha hai!"}
 
