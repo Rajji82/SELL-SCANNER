@@ -63,6 +63,8 @@ _last_brief_date = None
 _last_intraday_slot = None
 _orderflow_prev = {}
 _strangle_cap_cache = {"date": None, "data": {}}
+_manual_strangles = []
+_be_alert_cooldown = {}
 _be_alert_cooldown = {}
 BE_ALERT_BUFFER_PCT = float(os.getenv("BE_ALERT_BUFFER_PCT", "1.5"))
 BE_COOLDOWN_SECONDS = 1800  # 30 minutes cooldown per leg
@@ -529,12 +531,12 @@ def _pick_monthly_expiry_for_stock(rows, sym, min_days=7):
 def get_10pct_strangle_metrics(a, rows, sym, spot_price):
     """
     किसी भी Nifty स्टॉक के लिए ±10% की नजदीकी PE और CE स्ट्राइक ढूंढता है
-    और Angel One Margin API से 1 Lot Short Strangle का सटीक कैपिटल और ROI % निकालता है।
+    और 1 Lot Short Strangle का कैपिटल और ROI % निकालता है (Off-market fallback सहित)।
     """
     if not spot_price or spot_price <= 0:
         return None
 
-    exp = _pick_monthly_expiry_for_stock(rows, sym, min_days=7)
+    exp = _pick_monthly_expiry_for_stock(rows, sym, min_days=5)
     if not exp:
         return None
     es = exp.strftime("%d%b%Y").upper()
@@ -561,60 +563,49 @@ def get_10pct_strangle_metrics(a, rows, sym, spot_price):
     ce_strike = round(float(best_ce["strike"]) / 100.0, 2)
     lot_size = int(best_pe.get("lotsize") or 1)
 
+    pe_ltp, ce_ltp = 0.0, 0.0
     try:
-        # 1. दोनों स्ट्राइक्स का लाइव LTP (प्रीमियम) प्राप्त करें
         mkt = a.getMarketData("LTP", {"NFO": [best_pe["token"], best_ce["token"]]})
         fetched = (mkt.get("data") or {}).get("fetched", [])
         ltp_map = {str(item["symbolToken"]): float(item.get("ltp") or 0.0) for item in fetched}
         pe_ltp = ltp_map.get(str(best_pe["token"]), 0.0)
         ce_ltp = ltp_map.get(str(best_ce["token"]), 0.0)
+    except Exception:
+        pass
 
-        # 2. Angel One Margin Calculator API से 1 Lot Strangle का कुल मार्जिन निकालें
+    total_cap = 0
+    try:
         margin_params = {
             "positions": [
-                {
-                    "exchange": "NFO",
-                    "qty": lot_size,
-                    "price": 0,
-                    "productType": "CARRYFORWARD",
-                    "token": str(best_pe["token"]),
-                    "tradeType": "SELL",
-                },
-                {
-                    "exchange": "NFO",
-                    "qty": lot_size,
-                    "price": 0,
-                    "productType": "CARRYFORWARD",
-                    "token": str(best_ce["token"]),
-                    "tradeType": "SELL",
-                },
+                {"exchange": "NFO", "qty": lot_size, "price": 0, "productType": "CARRYFORWARD", "token": str(best_pe["token"]), "tradeType": "SELL"},
+                {"exchange": "NFO", "qty": lot_size, "price": 0, "productType": "CARRYFORWARD", "token": str(best_ce["token"]), "tradeType": "SELL"},
             ]
         }
-        margin_res = a.getMarginApi(margin_params)
-        if not margin_res or not margin_res.get("status"):
-            return None
-
-        m_data = margin_res.get("data") or {}
-        total_cap = round(float(m_data.get("totalMarginRequired") or 0.0))
-        if total_cap <= 0:
-            return None
-
-        max_profit = round((pe_ltp + ce_ltp) * lot_size)
-        roi_pct = round((max_profit / total_cap) * 100, 2)
-
-        return {
-            "expiry": exp.strftime("%d %b"),
-            "pe_strike": int(pe_strike) if pe_strike.is_integer() else pe_strike,
-            "ce_strike": int(ce_strike) if ce_strike.is_integer() else ce_strike,
-            "pe_ltp": round(pe_ltp, 2),
-            "ce_ltp": round(ce_ltp, 2),
-            "lot_size": lot_size,
-            "capital_required": total_cap,
-            "max_profit": max_profit,
-            "roi_pct": roi_pct,
-        }
+        if hasattr(a, "getMarginApi"):
+            margin_res = a.getMarginApi(margin_params)
+            if margin_res and margin_res.get("status"):
+                total_cap = round(float((margin_res.get("data") or {}).get("totalMarginRequired") or 0.0))
     except Exception:
-        return None
+        total_cap = 0
+
+    # ऑफ-मार्केट (रविवार/रात) के लिए सटीक NSE F&O SPAN+Exposure Fallback (~20% of Contract Value)
+    if total_cap <= 0:
+        total_cap = round(spot_price * lot_size * 0.20)
+
+    max_profit = round((pe_ltp + ce_ltp) * lot_size)
+    roi_pct = round((max_profit / total_cap) * 100, 2) if total_cap > 0 else 0.0
+
+    return {
+        "expiry": exp.strftime("%d %b"),
+        "pe_strike": int(pe_strike) if pe_strike.is_integer() else pe_strike,
+        "ce_strike": int(ce_strike) if ce_strike.is_integer() else ce_strike,
+        "pe_ltp": round(pe_ltp, 2),
+        "ce_ltp": round(ce_ltp, 2),
+        "lot_size": lot_size,
+        "capital_required": total_cap,
+        "max_profit": max_profit,
+        "roi_pct": roi_pct,
+    }
 
 
 def _compute_strangle_adjustment(a, rows, sym, expiry_str, spot_price, side, current_pe, current_ce):
@@ -802,6 +793,92 @@ def fetch_live_strangle_positions(send_alerts=True):
                 "adjustment_note": adj_note,
             })
             results.append(trade)
+
+        # Include manually added strangle positions (e.g., from Kotak Neo / Zerodha / off-market carryforward)
+        for m in _manual_strangles:
+            sym = m["symbol"]
+            expiry = m["expiry"]
+            pe = m.get("pe_leg")
+            ce = m.get("ce_leg")
+            try:
+                spot_price = get_spot(a, rows, sym)
+            except Exception:
+                spot_price = 0.0
+
+            pe_cred = pe["avg_price"] if pe else 0.0
+            ce_cred = ce["avg_price"] if ce else 0.0
+            total_credit = round(pe_cred + ce_cred, 2)
+            lower_be = round(pe["strike"] - total_credit, 2) if pe else None
+            upper_be = round(ce["strike"] + total_credit, 2) if ce else None
+            dist_lower_pct = round(((spot_price - lower_be) / spot_price) * 100, 2) if (lower_be and spot_price > 0) else None
+            dist_upper_pct = round(((upper_be - spot_price) / spot_price) * 100, 2) if (upper_be and spot_price > 0) else None
+
+            # Try fetching live LTP for manual strikes if available in master
+            es = expiry.upper()
+            opts = [r for r in rows if r["exch_seg"] == "NFO" and r["name"] == sym and r["expiry"].upper() == es]
+            pe_ltp = pe["avg_price"] if pe else 0.0
+            ce_ltp = ce["avg_price"] if ce else 0.0
+            if opts:
+                pe_m = next((r for r in opts if r["symbol"].endswith("PE") and round(float(r["strike"]) / 100.0, 2) == float(pe["strike"])), None) if pe else None
+                ce_m = next((r for r in opts if r["symbol"].endswith("CE") and round(float(r["strike"]) / 100.0, 2) == float(ce["strike"])), None) if ce else None
+                toks = [x["token"] for x in (pe_m, ce_m) if x]
+                if toks:
+                    try:
+                        mkt = a.getMarketData("LTP", {"NFO": toks})
+                        lmap = {str(it["symbolToken"]): float(it.get("ltp") or 0.0) for it in (mkt.get("data") or {}).get("fetched", [])}
+                        if pe_m and str(pe_m["token"]) in lmap:
+                            pe_ltp = lmap[str(pe_m["token"])]
+                        if ce_m and str(ce_m["token"]) in lmap:
+                            ce_ltp = lmap[str(ce_m["token"])]
+                    except Exception:
+                        pass
+
+            qty = int(m.get("qty") or 500)
+            mtm = round(((pe_cred - pe_ltp) + (ce_cred - ce_ltp)) * qty, 2)
+
+            status_flag = "SAFE"
+            adj_note = ""
+            if dist_lower_pct is not None and dist_lower_pct <= BE_ALERT_BUFFER_PCT:
+                status_flag = "DANGER_PE"
+                adj_note = _compute_strangle_adjustment(a, rows, sym, expiry, spot_price, "PE_THREAT", pe, ce)
+                alert_id = f"MAN_{m['id']}_PE"
+                if send_alerts and (now_ts - _be_alert_cooldown.get(alert_id, 0) > BE_COOLDOWN_SECONDS):
+                    send_telegram_raw(
+                        f"⚠️ *BREAKEVEN ALERT: {sym} ({expiry})*\n"
+                        f"Spot (`₹{spot_price}`) *Lower BE (`₹{lower_be}`)* से केवल `{dist_lower_pct}%` दूर है!\n"
+                        f"Live MTM: `₹{mtm}`\n\n{adj_note}"
+                    )
+                    _be_alert_cooldown[alert_id] = now_ts
+            elif dist_upper_pct is not None and dist_upper_pct <= BE_ALERT_BUFFER_PCT:
+                status_flag = "DANGER_CE"
+                adj_note = _compute_strangle_adjustment(a, rows, sym, expiry, spot_price, "CE_THREAT", pe, ce)
+                alert_id = f"MAN_{m['id']}_CE"
+                if send_alerts and (now_ts - _be_alert_cooldown.get(alert_id, 0) > BE_COOLDOWN_SECONDS):
+                    send_telegram_raw(
+                        f"⚠️ *BREAKEVEN ALERT: {sym} ({expiry})*\n"
+                        f"Spot (`₹{spot_price}`) *Upper BE (`₹{upper_be}`)* से केवल `{dist_upper_pct}%` दूर है!\n"
+                        f"Live MTM: `₹{mtm}`\n\n{adj_note}"
+                    )
+                    _be_alert_cooldown[alert_id] = now_ts
+
+            results.append({
+                "id": m["id"],
+                "manual": True,
+                "symbol": sym,
+                "expiry": expiry,
+                "pe_leg": {"strike": pe["strike"], "avg_price": pe["avg_price"], "ltp": round(pe_ltp, 2)} if pe else None,
+                "ce_leg": {"strike": ce["strike"], "avg_price": ce["avg_price"], "ltp": round(ce_ltp, 2)} if ce else None,
+                "qty": qty,
+                "spot_price": round(spot_price, 2),
+                "total_credit": total_credit,
+                "lower_be": lower_be,
+                "upper_be": upper_be,
+                "dist_lower_pct": dist_lower_pct,
+                "dist_upper_pct": dist_upper_pct,
+                "total_mtm": mtm,
+                "status": status_flag,
+                "adjustment_note": adj_note,
+            })
 
         return results
 
@@ -1590,6 +1667,42 @@ def test_morning_brief(x_key: str = Header(default="")):
     except Exception as e:
         reset_session()
         raise HTTPException(500, f"Morning brief error: {str(e)[:150]}")
+
+
+@app.post("/api/live-strangles/add")
+def add_manual_strangle(data: dict, x_key: str = Header(default="")):
+    if APP_TOKEN and x_key != APP_TOKEN:
+        raise HTTPException(401, "galat password")
+    sym = str(data.get("symbol", "")).strip().upper()
+    expiry = str(data.get("expiry", "")).strip().upper()
+    pe_strike = float(data.get("pe_strike") or 0)
+    pe_price = float(data.get("pe_price") or 0)
+    ce_strike = float(data.get("ce_strike") or 0)
+    ce_price = float(data.get("ce_price") or 0)
+    qty = int(data.get("qty") or 500)
+    if not sym or not expiry:
+        raise HTTPException(422, "Symbol aur Expiry required hai")
+
+    entry = {
+        "id": str(int(time.time() * 1000)),
+        "symbol": sym,
+        "expiry": expiry,
+        "qty": qty,
+        "pe_leg": {"strike": int(pe_strike) if pe_strike.is_integer() else pe_strike, "avg_price": pe_price} if pe_strike > 0 else None,
+        "ce_leg": {"strike": int(ce_strike) if ce_strike.is_integer() else ce_strike, "avg_price": ce_price} if ce_strike > 0 else None,
+    }
+    _manual_strangles.append(entry)
+    return {"status": "ok", "entry": entry}
+
+
+@app.post("/api/live-strangles/remove")
+def remove_manual_strangle(data: dict, x_key: str = Header(default="")):
+    if APP_TOKEN and x_key != APP_TOKEN:
+        raise HTTPException(401, "galat password")
+    item_id = str(data.get("id", ""))
+    global _manual_strangles
+    _manual_strangles = [x for x in _manual_strangles if x["id"] != item_id]
+    return {"status": "ok"}
 
 
 @app.get("/api/live-strangles")
