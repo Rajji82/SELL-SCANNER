@@ -386,10 +386,33 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
           आपकी लाइव Angel One शॉर्ट पोजीशन्स (जैसे RELIANCE 1260 PE + 1460 CE), Breakeven रेंज और Telegram Adjustment अलर्ट
         </p>
       </div>
-      <button class="btn btn-outline" id="btn_sync_strangles" style="padding:6px 12px;font-size:12px;" onclick="loadLiveStrangles(false)">
-        🔄 Sync Positions
-      </button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-success" style="padding:6px 12px;font-size:12px;" onclick="toggleManualStrangleForm()">
+          + Add Trade (Manual)
+        </button>
+        <button class="btn btn-outline" id="btn_sync_strangles" style="padding:6px 12px;font-size:12px;" onclick="loadLiveStrangles(false)">
+          🔄 Sync Positions
+        </button>
+      </div>
     </div>
+
+    <!-- Manual Position Entry Box (For Kotak Neo / Zerodha / Off-Market Trades) -->
+    <div id="manual_strangle_box" style="display:none;background:var(--card);border:1px solid var(--border-light);border-radius:10px;padding:12px;margin-top:12px;">
+      <div style="font-size:12px;font-weight:700;color:var(--ok);margin-bottom:8px;">➕ अपनी चल रही Strangle पोजीशन जोड़ें (जैसे RELIANCE 1260 PE + 1460 CE)</div>
+      <div class="bot-params-grid" style="margin-top:0;grid-template-columns:repeat(auto-fit, minmax(120px, 1fr));">
+        <div class="param-box"><label>Symbol</label><input type="text" id="ms_sym" value="RELIANCE" placeholder="RELIANCE"></div>
+        <div class="param-box"><label>Expiry (DDMMMYYYY)</label><input type="text" id="ms_exp" value="29DEC2026" placeholder="29DEC2026"></div>
+        <div class="param-box"><label>Put Strike (PE)</label><input type="number" id="ms_pe_k" value="1260"></div>
+        <div class="param-box"><label>Put Avg Sell (₹)</label><input type="number" id="ms_pe_p" value="9.27" step="0.05"></div>
+        <div class="param-box"><label>Call Strike (CE)</label><input type="number" id="ms_ce_k" value="1460"></div>
+        <div class="param-box"><label>Call Avg Sell (₹)</label><input type="number" id="ms_ce_p" value="12.52" step="0.05"></div>
+        <div class="param-box"><label>Total Qty (1 Lot)</label><input type="number" id="ms_qty" value="500"></div>
+        <div class="param-box" style="display:flex;align-items:flex-end;">
+          <button class="btn" style="width:100%;padding:9px;" onclick="saveManualStrangle()">Save &amp; Track</button>
+        </div>
+      </div>
+    </div>
+
     <div id="live_strangle_grid" class="strangle-grid">
       <div style="color:var(--mute);font-size:12.5px;padding:10px 0;">Angel One लाइव पोजीशन्स लोड हो रही हैं...</div>
     </div>
@@ -1283,6 +1306,48 @@ async function loadNiftyTop20(isSilent = false) {
   }
 }
 
+
+function toggleManualStrangleForm() {
+  const box = $('manual_strangle_box');
+  box.style.display = box.style.display === 'none' ? 'block' : 'none';
+}
+
+async function saveManualStrangle() {
+  const payload = {
+    symbol: $('ms_sym').value.trim().toUpperCase(),
+    expiry: $('ms_exp').value.trim().toUpperCase(),
+    pe_strike: parseFloat($('ms_pe_k').value) || 0,
+    pe_price: parseFloat($('ms_pe_p').value) || 0,
+    ce_strike: parseFloat($('ms_ce_k').value) || 0,
+    ce_price: parseFloat($('ms_ce_p').value) || 0,
+    qty: parseInt($('ms_qty').value) || 500
+  };
+  const r = await fetch('/api/live-strangles/add', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-key': key },
+    body: JSON.stringify(payload)
+  });
+  if (r.status === 401) {
+    key = prompt("App Password:") || "";
+    localStorage.setItem("key", key);
+    return saveManualStrangle();
+  }
+  if (r.ok) {
+    $('manual_strangle_box').style.display = 'none';
+    loadLiveStrangles(false);
+  }
+}
+
+async function removeManualStrangle(id) {
+  if (!confirm("इस पोजीशन को ट्रैकर से हटाएं?")) return;
+  await fetch('/api/live-strangles/remove', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-key': key },
+    body: JSON.stringify({ id })
+  });
+  loadLiveStrangles(false);
+}
+
 async function loadLiveStrangles(isSilent = false) {
   const grid = $('live_strangle_grid');
   const btn = $('btn_sync_strangles');
@@ -1349,11 +1414,12 @@ async function loadLiveStrangles(isSilent = false) {
               <span style="font-weight:800;font-size:15px;font-family:var(--font-mono);">${esc(p.symbol)}</span>
               <span style="font-size:11.5px;color:var(--mute);margin-left:6px;">${esc(p.expiry)}</span>
             </div>
-            <div style="display:flex;align-items:center;gap:10px;">
+            <div style="display:flex;align-items:center;gap:8px;">
               ${statusBadge}
               <span style="font-family:var(--font-mono);font-weight:800;font-size:15px;color:${mtmColor};">
                 ${mtmSign}₹${Number(p.total_mtm).toLocaleString('en-IN')}
               </span>
+              ${p.manual ? `<button class="btn btn-outline" style="padding:2px 6px;font-size:10px;color:var(--danger);border-color:var(--danger);" onclick="removeManualStrangle('${esc(p.id)}')" title="Remove">✕</button>` : ''}
             </div>
           </div>
 
