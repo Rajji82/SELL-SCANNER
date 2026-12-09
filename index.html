@@ -491,6 +491,8 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     <button class="tab-btn" id="tab_signals" onclick="switchTab('signals')">⚡ Intraday (VWAP + ADX)</button>
     <button class="tab-btn" id="tab_custom" onclick="switchTab('custom')">🎯 My 15m Strategy</button>
     <button class="tab-btn" id="tab_pro" onclick="switchTab('pro')">🚀 Pro Setups (ORB + NR7 + 200EMA)</button>
+    <button class="tab-btn" id="tab_mr" onclick="switchTab('meanrev')">📉 Mean Reversion (BB + RSI + MFI)</button>
+    <button class="tab-btn" id="tab_tradelog" onclick="switchTab('tradelog')">📒 Trade Log &amp; Strategy P&amp;L</button>
     <button class="tab-btn" id="tab_bt" onclick="switchTab('backtest')">Historical Backtester</button>
   </div>
 
@@ -536,9 +538,9 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
   <div id="view_top20" style="display:none;">
     <div class="toolbar" style="justify-content:space-between;align-items:center;">
       <div>
-        <h3 style="font-size:15px;font-weight:700;">📊 NIFTY 50 Heavyweight Top 20 Trend</h3>
+        <h3 style="font-size:15px;font-weight:700;">📊 NIFTY 50 Strangle &amp; Option Buying Scanner</h3>
         <p style="font-size:12px;color:var(--mute);">
-          Live LTP vs Daily EMA-20 &amp; ADX(14) Trend Strength
+          सभी 50 Nifty स्टॉक्स में ±10% Strangle ROI %, Top 10 (≤₹1.5L), Top 5 (≤₹1L) और Sure-Shot Option Buying सिग्नल
           <span style="color:var(--ok);margin-left:6px;font-weight:600;">🟢 Auto-Refresh: ON (60s)</span>
           <span id="top20_time" style="color:var(--accent);font-family:var(--font-mono);margin-left:6px;"></span>
         </p>
@@ -552,8 +554,16 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     <div id="morning_brief_box" class="ai-verdict-box"></div>
     <div id="top20_breadth" class="breadth-bar"></div>
 
+    <!-- Top 10 (<= ₹1.5L) & Top 5 (<= ₹1.0L) High-ROI Strangle Summary Baskets -->
+    <div id="budget_baskets_wrap" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(360px, 1fr));gap:14px;margin-bottom:16px;"></div>
+
     <!-- ±10% Strangle Filter & Sort Controls -->
     <div class="toolbar" style="padding:10px 14px;margin-bottom:14px;align-items:center;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button class="btn btn-outline" style="padding:6px 10px;font-size:11.5px;" onclick="$('top20_max_cap').value='';$('top20_sort_by').value='roi_desc';renderTop20Filtered();">All Nifty 50</button>
+        <button class="btn btn-outline" style="padding:6px 10px;font-size:11.5px;border-color:var(--ok);color:var(--ok);" onclick="$('top20_max_cap').value='150000';$('top20_sort_by').value='roi_desc';renderTop20Filtered();">🏆 ≤ ₹1.5L Top Picks</button>
+        <button class="btn btn-outline" style="padding:6px 10px;font-size:11.5px;border-color:var(--warn);color:var(--warn);" onclick="$('top20_max_cap').value='100000';$('top20_sort_by').value='roi_desc';renderTop20Filtered();">💎 ≤ ₹1.0L Budget Top 5</button>
+      </div>
       <div style="display:flex;align-items:center;gap:8px;flex:1 1 200px;">
         <label style="font-size:12px;color:var(--mute);white-space:nowrap;font-weight:600;">Max Capital (₹):</label>
         <input type="number" id="top20_max_cap" placeholder="जैसे 150000" oninput="renderTop20Filtered()" style="padding:7px 10px;font-size:12.5px;">
@@ -562,6 +572,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
         <label style="font-size:12px;color:var(--mute);white-space:nowrap;font-weight:600;">Sort By:</label>
         <select id="top20_sort_by" onchange="renderTop20Filtered()" style="padding:7px 10px;font-size:12.5px;">
           <option value="default">Default (Today % Change)</option>
+          <option value="buy_score">🎯 Highest Option Buying Score First (Sure-Shot)</option>
           <option value="roi_desc">Highest ±10% Strangle ROI % First</option>
           <option value="cap_asc">Lowest Capital Required First</option>
         </select>
@@ -578,13 +589,14 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
             <th>Daily EMA-20</th>
             <th>ADX (14)</th>
             <th>Market Trend</th>
+            <th>🎯 Option Buying (Sure-Shot)</th>
             <th>±10% Strangle (1 Lot Cap &amp; ROI)</th>
             <th>Action</th>
           </tr>
         </thead>
         <tbody id="top20_body">
           <tr>
-            <td colspan="8" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">
+            <td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">
               "Refresh Top 20" बटन दबाएं या ऊपर टैब पर क्लिक करें...
             </td>
           </tr>
@@ -813,7 +825,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
           </thead>
           <tbody id="swing_body">
             <tr>
-              <td colspan="8" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">
+              <td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">
                 "Scan Pro Setups" पर क्लिक करें...
               </td>
             </tr>
@@ -822,6 +834,134 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
       </div>
     </div>
     <div id="pro_chart_box" class="tv-frame-wrap" style="margin-top:16px;"></div>
+  </div>
+
+  <!-- TAB 6.5: MEAN REVERSION + MOMENTUM + SENTIMENT SCREENER (BB + RSI + MFI + BACKTEST VS BUY & HOLD) -->
+  <div id="view_meanrev" style="display:none;">
+    <div class="toolbar">
+      <div class="input-group">
+        <input type="text" id="mr_syms" value="RELIANCE,TCS,HDFCBANK,INFY,SBIN,ICICIBANK,LT,BHARTIARTL,ITC,AXISBANK" placeholder="NSE stocks (e.g. RELIANCE,INFY,TCS,SBIN)...">
+      </div>
+      <button class="btn btn-success" id="btn_mr" onclick="loadMeanReversion(false)">📉 Scan Mean Reversion + Backtest</button>
+    </div>
+
+    <div style="font-size:12px;color:var(--mute);margin-bottom:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+      <span>
+        <b style="color:var(--ok);">BUY:</b> Low &lt; Lower BB(20,2) + (RSI&lt;32 या MFI&lt;25) + Bullish Sentiment &nbsp;|&nbsp;
+        <b style="color:var(--danger);">SELL:</b> High &gt; Upper BB + (RSI&gt;68 या MFI&gt;75)
+      </span>
+      <span id="mr_as_of" style="font-family:var(--font-mono);color:var(--accent);"></span>
+    </div>
+
+    <div class="trend-table-wrap">
+      <table class="trend-table">
+        <thead>
+          <tr>
+            <th>Stock</th>
+            <th>Signal &amp; Option Play</th>
+            <th>Close / BB Range (20,2)</th>
+            <th>RSI(14) / MFI(14)</th>
+            <th>1-Yr Algo Return</th>
+            <th>Buy &amp; Hold Return</th>
+            <th>Alpha vs B&amp;H</th>
+            <th>News Sentiment</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="mr_body">
+          <tr>
+            <td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">
+              "Scan Mean Reversion + Backtest" पर क्लिक करें — Bollinger Band + RSI + MFI सिग्नल और 1-साल का Algo vs Buy &amp; Hold बैकटेस्ट दिखेगा...
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div id="mr_chart_box" class="tv-frame-wrap" style="margin-top:16px;"></div>
+  </div>
+
+  <!-- TAB 6.8: TRADE LOG & STRATEGY COMPARISON (SHORT STRANGLE VS CASH-SECURED PUT) -->
+  <div id="view_tradelog" style="display:none;">
+    <div class="toolbar" style="justify-content:space-between;align-items:center;">
+      <div>
+        <h3 style="font-size:15px;font-weight:700;">📒 Trade Log &amp; Strategy Performance Analytics</h3>
+        <p style="font-size:12px;color:var(--mute);">
+          Short Strangle बनाम Cash-Secured Put मुनाफे की तुलना, Monthly Net P&amp;L विज़ुअल चार्ट और क्लोज़्ड ट्रेड रजिस्टर
+        </p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-success" style="padding:7px 14px;font-size:12px;" onclick="toggleAddTradeLogForm()">+ Log Closed Trade</button>
+        <button class="btn btn-outline" style="padding:7px 14px;font-size:12px;" onclick="loadTradeLog()">🔄 Refresh Analytics</button>
+      </div>
+    </div>
+
+    <!-- Add Closed Trade Form -->
+    <div id="add_tradelog_box" style="display:none;background:var(--panel);border:1px solid var(--border-light);border-radius:12px;padding:14px;margin-bottom:16px;">
+      <div style="font-size:12.5px;font-weight:700;color:var(--ok);margin-bottom:10px;">➕ नया क्लोज़्ड ट्रेड दर्ज करें (Short Strangle या Cash-Secured Put)</div>
+      <div class="bot-params-grid" style="margin-top:0;grid-template-columns:repeat(auto-fit, minmax(130px, 1fr));">
+        <div class="param-box"><label>Symbol</label><input type="text" id="tl_sym" value="NTPC" placeholder="NTPC"></div>
+        <div class="param-box"><label>Strategy</label>
+          <select id="tl_strat">
+            <option value="Short Strangle">Short Strangle</option>
+            <option value="Cash-Secured Put">Cash-Secured Put</option>
+          </select>
+        </div>
+        <div class="param-box"><label>Lot Size (Qty)</label><input type="number" id="tl_qty" value="1500"></div>
+        <div class="param-box"><label>Net Credit (₹/sh)</label><input type="number" id="tl_cred" value="4.90" step="0.05"></div>
+        <div class="param-box"><label>Exit Debit (₹/sh)</label><input type="number" id="tl_deb" value="0.85" step="0.05"></div>
+        <div class="param-box"><label>Margin Used (₹)</label><input type="number" id="tl_marg" value="96750"></div>
+        <div class="param-box"><label>Notes</label><input type="text" id="tl_notes" value="Target achieved"></div>
+        <div class="param-box" style="display:flex;align-items:flex-end;">
+          <button class="btn" style="width:100%;padding:9px;" onclick="saveNewTradeLogEntry()">Save Trade</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Strategy Comparison & Visual P&L Charts Grid -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(360px, 1fr));gap:16px;margin-bottom:18px;">
+      <div class="bot-dock" style="margin-bottom:0;background:var(--panel);">
+        <h4 style="font-size:13.5px;font-weight:700;margin-bottom:10px;color:var(--ink);">⚖️ Strategy Comparison: Short Strangle vs Cash-Secured Put</h4>
+        <div class="trend-table-wrap">
+          <table class="trend-table">
+            <thead>
+              <tr>
+                <th>Strategy</th>
+                <th>Trades</th>
+                <th>Realized P&amp;L</th>
+                <th>Win Rate</th>
+                <th>Avg ROI</th>
+              </tr>
+            </thead>
+            <tbody id="tl_comp_body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="bot-dock" style="margin-bottom:0;background:var(--panel);">
+        <h4 style="font-size:13.5px;font-weight:700;margin-bottom:10px;color:var(--ink);">📊 Visual P&amp;L Chart (Strategy &amp; Monthly)</h4>
+        <div id="tl_visual_chart" style="display:flex;flex-direction:column;gap:12px;"></div>
+      </div>
+    </div>
+
+    <!-- Closed Trades History Table -->
+    <div class="trend-table-wrap">
+      <table class="trend-table">
+        <thead>
+          <tr>
+            <th>Trade ID</th>
+            <th>Symbol</th>
+            <th>Strategy</th>
+            <th>Strikes (PE / CE)</th>
+            <th>Credit / Exit</th>
+            <th>Qty</th>
+            <th>Realized P&amp;L</th>
+            <th>ROI %</th>
+            <th>Notes</th>
+          </tr>
+        </thead>
+        <tbody id="tl_entries_body"></tbody>
+      </table>
+    </div>
   </div>
 
   <!-- TAB 7: BACKTEST -->
@@ -902,6 +1042,8 @@ function switchTab(t) {
   $('tab_signals').classList.toggle('active', t === 'signals');
   $('tab_custom').classList.toggle('active', t === 'custom');
   $('tab_pro').classList.toggle('active', t === 'pro');
+  $('tab_mr').classList.toggle('active', t === 'meanrev');
+  $('tab_tradelog').classList.toggle('active', t === 'tradelog');
   $('tab_bt').classList.toggle('active', t === 'backtest');
 
   $('view_scanner').style.display = t === 'scanner' ? 'block' : 'none';
@@ -910,6 +1052,8 @@ function switchTab(t) {
   $('view_signals').style.display = t === 'signals' ? 'block' : 'none';
   $('view_custom').style.display = t === 'custom' ? 'block' : 'none';
   $('view_pro').style.display = t === 'pro' ? 'block' : 'none';
+  $('view_meanrev').style.display = t === 'meanrev' ? 'block' : 'none';
+  $('view_tradelog').style.display = t === 'tradelog' ? 'block' : 'none';
   $('view_backtest').style.display = t === 'backtest' ? 'block' : 'none';
 
   if (ofTimer) { clearInterval(ofTimer); ofTimer = null; }
@@ -918,6 +1062,8 @@ function switchTab(t) {
   if (t === 'signals') loadStockSignals(false);
   if (t === 'custom') loadCustomStrategy(false);
   if (t === 'pro') loadProStrategies(false);
+  if (t === 'meanrev') loadMeanReversion(false);
+  if (t === 'tradelog') loadTradeLog();
   if (t === 'orderflow') {
     loadOrderFlow(false);
     ofTimer = setInterval(() => {
@@ -1196,7 +1342,9 @@ function renderTop20Filtered() {
     return s.strangle.capital_required <= maxCap;
   });
 
-  if (sortBy === 'roi_desc') {
+  if (sortBy === 'buy_score') {
+    list.sort((a, b) => (b.buy_setup?.score || 0) - (a.buy_setup?.score || 0));
+  } else if (sortBy === 'roi_desc') {
     list.sort((a, b) => (b.strangle?.roi_pct || 0) - (a.strangle?.roi_pct || 0));
   } else if (sortBy === 'cap_asc') {
     list.sort((a, b) => (a.strangle?.capital_required || Infinity) - (b.strangle?.capital_required || Infinity));
@@ -1235,6 +1383,30 @@ function renderTop20Filtered() {
         </div>`;
     }
 
+    let buyCell = '<span style="color:var(--mute);font-size:11.5px;">WAIT</span>';
+    if (s.buy_setup) {
+      const b = s.buy_setup;
+      const isCall = b.opt_type === 'CE';
+      const dirBadge = isCall
+        ? `<span class="tag tag-safe">🟢 BUY ${b.strike} CE</span>`
+        : `<span class="tag tag-hot">🔴 BUY ${b.strike} PE</span>`;
+      const convColor = b.badge_level === 'HIGH' ? 'var(--ok)' : (b.badge_level === 'MEDIUM' ? 'var(--warn)' : 'var(--mute)');
+      const reasonsTxt = (b.reasons || []).slice(0, 3).join(' • ');
+      buyCell = `
+        <div style="line-height:1.45;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            ${dirBadge}
+            <span style="font-size:11px;font-weight:800;color:${convColor};">${esc(b.conviction)}</span>
+          </div>
+          <div style="font-size:11.5px;color:var(--ink);margin-top:2px;">
+            Entry: <b>₹${b.ltp}</b> | SL: <span style="color:var(--danger);">₹${b.sl_price}</span> | T1: <span style="color:var(--ok);font-weight:700;">₹${b.target_1}</span>
+          </div>
+          <div style="font-size:10.5px;color:var(--mute);font-family:var(--font-sans);">
+            1-Lot Cap: ₹${Number(b.capital_1_lot).toLocaleString('en-IN')} | ${esc(reasonsTxt)}
+          </div>
+        </div>`;
+    }
+
     rowsHtml += `
       <tr>
         <td style="font-weight:700;color:var(--ink);">${esc(s.symbol)}</td>
@@ -1243,6 +1415,7 @@ function renderTop20Filtered() {
         <td style="color:var(--mute);">₹${s.ema20.toFixed(2)}</td>
         <td style="color:${adxColor};font-weight:700;">${adxVal.toFixed(1)}</td>
         <td>${badge}</td>
+        <td>${buyCell}</td>
         <td>${strangleCell}</td>
         <td>
           <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="openChartInBox('top20_chart_box', 'top20_tv_inner', '${esc(s.symbol)}', '15')">📊 Chart</button>
@@ -1250,7 +1423,7 @@ function renderTop20Filtered() {
       </tr>`;
   }
 
-  tbody.innerHTML = rowsHtml || '<tr><td colspan="8" style="text-align:center;padding:20px;font-family:var(--font-sans);">इस Max Capital फ़िल्टर में कोई स्टॉक नहीं मिला।</td></tr>';
+  tbody.innerHTML = rowsHtml || '<tr><td colspan="9" style="text-align:center;padding:20px;font-family:var(--font-sans);">इस Max Capital फ़िल्टर में कोई स्टॉक नहीं मिला।</td></tr>';
 }
 
 async function loadNiftyTop20(isSilent = false) {
@@ -1262,7 +1435,7 @@ async function loadNiftyTop20(isSilent = false) {
   btn.disabled = true;
   btn.textContent = isSilent ? "⏳ Auto-updating..." : "⏳ Loading 20 Stocks & Margin...";
   if (!isSilent) {
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">लाइव डेटा, EMA-20, ADX(14) और ±10% Strangle मार्जिन कैलकुलेट हो रहा है...</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">लाइव डेटा, EMA-20, ADX(14) और ±10% Strangle मार्जिन कैलकुलेट हो रहा है...</td></tr>';
   }
 
   try {
@@ -1288,16 +1461,44 @@ async function loadNiftyTop20(isSilent = false) {
       else sideCount++;
     }
 
+    const totTracked = cachedTop20Stocks.length || 50;
     $('top20_breadth').innerHTML = `
-      <div class="breadth-pill" style="border-color:rgba(14,203,129,0.4);color:var(--ok);">🟢 Uptrend: ${upCount} / 20</div>
-      <div class="breadth-pill" style="border-color:rgba(246,70,93,0.4);color:var(--danger);">🔴 Downtrend: ${downCount} / 20</div>
-      <div class="breadth-pill" style="border-color:rgba(245,166,35,0.4);color:var(--warn);">🟡 Sideways: ${sideCount} / 20</div>
+      <div class="breadth-pill" style="border-color:rgba(14,203,129,0.4);color:var(--ok);">🟢 Uptrend: ${upCount} / ${totTracked}</div>
+      <div class="breadth-pill" style="border-color:rgba(246,70,93,0.4);color:var(--danger);">🔴 Downtrend: ${downCount} / ${totTracked}</div>
+      <div class="breadth-pill" style="border-color:rgba(245,166,35,0.4);color:var(--warn);">🟡 Sideways: ${sideCount} / ${totTracked}</div>
     `;
+
+    const top10List = d.top10_under_150k || [];
+    const top5List = d.top5_under_100k || [];
+    const renderMiniBasket = (title, badgeColor, items) => {
+      if (!items.length) return '';
+      const rows = items.map((st, idx) => `
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06);font-family:var(--font-mono);font-size:12px;">
+          <div>
+            <b style="color:var(--ink);">${idx + 1}. ${esc(st.symbol)}</b>
+            <span style="color:var(--mute);font-size:11px;margin-left:6px;">(${st.strangle.pe_strike} PE + ${st.strangle.ce_strike} CE)</span>
+          </div>
+          <div style="text-align:right;">
+            <span style="color:var(--ok);font-weight:800;">+${st.strangle.roi_pct}% ROI</span>
+            <span style="color:var(--warn);font-size:11px;margin-left:8px;">Cap: ₹${Number(st.strangle.capital_required).toLocaleString('en-IN')}</span>
+          </div>
+        </div>
+      `).join('');
+      return `
+        <div class="ic-card" style="border-color:${badgeColor};margin-bottom:0;">
+          <div style="font-weight:800;font-size:13px;margin-bottom:8px;color:var(--ink);">${title}</div>
+          ${rows}
+        </div>
+      `;
+    };
+    $('budget_baskets_wrap').innerHTML =
+      renderMiniBasket('🏆 Top 10 High-ROI Strangles (1-Lot Capital ≤ ₹1,50,000)', 'rgba(14,203,129,0.45)', top10List) +
+      renderMiniBasket('💎 Top 5 Budget High-ROI Strangles (1-Lot Capital ≤ ₹1,00,000)', 'rgba(245,166,35,0.45)', top5List);
 
     renderTop20Filtered();
   } catch (e) {
     if (!isSilent) {
-      tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
     }
   } finally {
     isRefreshingTab = false;
@@ -1306,6 +1507,20 @@ async function loadNiftyTop20(isSilent = false) {
   }
 }
 
+
+function getSavedManualStrangles() {
+  try {
+    return JSON.parse(localStorage.getItem("saved_manual_strangles") || "[]");
+  } catch (e) {
+    return [];
+  }
+}
+
+function setSavedManualStrangles(arr) {
+  try {
+    localStorage.setItem("saved_manual_strangles", JSON.stringify(arr || []));
+  } catch (e) {}
+}
 
 function toggleManualStrangleForm() {
   const box = $('manual_strangle_box');
@@ -1333,6 +1548,12 @@ async function saveManualStrangle() {
     return saveManualStrangle();
   }
   if (r.ok) {
+    const d = await r.json();
+    if (d.entry) {
+      const saved = getSavedManualStrangles().filter(x => x.id !== d.entry.id);
+      saved.push(d.entry);
+      setSavedManualStrangles(saved);
+    }
     $('manual_strangle_box').style.display = 'none';
     loadLiveStrangles(false);
   }
@@ -1340,6 +1561,8 @@ async function saveManualStrangle() {
 
 async function removeManualStrangle(id) {
   if (!confirm("इस पोजीशन को ट्रैकर से हटाएं?")) return;
+  const saved = getSavedManualStrangles().filter(x => String(x.id) !== String(id));
+  setSavedManualStrangles(saved);
   await fetch('/api/live-strangles/remove', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-key': key },
@@ -1359,7 +1582,12 @@ async function loadLiveStrangles(isSilent = false) {
   }
 
   try {
-    const r = await fetch("/api/live-strangles", { headers: { "x-key": key } });
+    const savedList = getSavedManualStrangles();
+    const r = await fetch("/api/live-strangles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-key": key },
+      body: JSON.stringify({ manual_list: savedList })
+    });
     if (r.status === 401) {
       if (!isSilent) {
         key = prompt("App Password:") || "";
@@ -1445,9 +1673,14 @@ async function loadLiveStrangles(isSilent = false) {
             </div>
           </div>
 
-          <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--mute);font-family:var(--font-mono);margin-top:6px;">
-            <span>Total Credit: <b style="color:var(--ink);">₹${p.total_credit}</b></span>
-            <span>Qty: <b style="color:var(--ink);">${p.qty}</b></span>
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--mute);font-family:var(--font-mono);margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.06);">
+            <div>
+              <span>Credit: <b style="color:var(--ink);">₹${p.total_credit}</b></span> &nbsp;|&nbsp;
+              <span>Qty: <b style="color:var(--ink);">${p.qty}</b></span>
+            </div>
+            <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;border-color:var(--ok);color:var(--ok);" onclick="closeStrangleToTradeLog(${JSON.stringify(p).replace(/"/g, '&quot;')})">
+              ✅ Close &amp; Log P&amp;L
+            </button>
           </div>
           ${adjBlock}
         </div>`;
@@ -1759,6 +1992,308 @@ async function loadCustomStrategy(isSilent = false) {
   }
 }
 
+
+
+// Trade Log & Strategy P&L Analytics (Short Strangle vs Cash-Secured Put + Visual Charts)
+function toggleAddTradeLogForm() {
+  const box = $('add_tradelog_box');
+  box.style.display = box.style.display === 'none' ? 'block' : 'none';
+}
+
+function getSavedTradeLogEntries() {
+  try {
+    return JSON.parse(localStorage.getItem("alpha_trade_log_entries") || "[]");
+  } catch (e) {
+    return [];
+  }
+}
+
+function setSavedTradeLogEntries(arr) {
+  try {
+    localStorage.setItem("alpha_trade_log_entries", JSON.stringify(arr || []));
+  } catch (e) {}
+}
+
+function renderTradeLogAnalytics(data) {
+  const compBody = $('tl_comp_body');
+  const chartBox = $('tl_visual_chart');
+  const entriesBody = $('tl_entries_body');
+
+  const comp = data.comparison || [];
+  const totals = data.totals || { closed_trades: 0, realized_pnl: 0, win_rate_pct: 0, avg_roi_pct: 0 };
+
+  let compRows = comp.map(c => {
+    const pColor = c.realized_pnl >= 0 ? 'var(--ok)' : 'var(--danger)';
+    const pSign = c.realized_pnl >= 0 ? '+' : '';
+    return `
+      <tr>
+        <td style="font-weight:700;color:var(--ink);">${esc(c.strategy)}</td>
+        <td>${c.closed_trades}</td>
+        <td style="color:${pColor};font-weight:800;">${pSign}₹${Number(c.realized_pnl).toLocaleString('en-IN')}</td>
+        <td style="color:var(--ok);">${c.win_rate_pct}%</td>
+        <td style="color:var(--warn);font-weight:700;">${c.avg_roi_pct}%</td>
+      </tr>`;
+  }).join('');
+
+  const totColor = totals.realized_pnl >= 0 ? 'var(--ok)' : 'var(--danger)';
+  const totSign = totals.realized_pnl >= 0 ? '+' : '';
+  compRows += `
+    <tr style="background:rgba(56,97,251,0.12);font-weight:800;">
+      <td>TOTAL PORTFOLIO</td>
+      <td>${totals.closed_trades}</td>
+      <td style="color:${totColor};">${totSign}₹${Number(totals.realized_pnl).toLocaleString('en-IN')}</td>
+      <td>${totals.win_rate_pct}%</td>
+      <td>${totals.avg_roi_pct}%</td>
+    </tr>`;
+  compBody.innerHTML = compRows;
+
+  // Visual P&L Bar Chart (Strategy Comparison + Monthly P&L)
+  const maxAbsPnl = Math.max(1, ...comp.map(c => Math.abs(c.realized_pnl)));
+  let chartHtml = '<div style="font-size:11px;color:var(--mute);text-transform:uppercase;font-weight:700;">Strategy Net P&amp;L Comparison</div>';
+  for (const c of comp) {
+    const pct = Math.min(100, Math.round((Math.abs(c.realized_pnl) / maxAbsPnl) * 100));
+    const barColor = c.realized_pnl >= 0 ? 'var(--ok)' : 'var(--danger)';
+    chartHtml += `
+      <div>
+        <div style="display:flex;justify-content:space-between;font-size:12px;font-family:var(--font-mono);margin-bottom:4px;">
+          <span>${esc(c.strategy)} (${c.closed_trades} trades)</span>
+          <b style="color:${barColor};">${c.realized_pnl >= 0 ? '+' : ''}₹${Number(c.realized_pnl).toLocaleString('en-IN')}</b>
+        </div>
+        <div style="height:12px;background:var(--card);border-radius:999px;overflow:hidden;border:1px solid var(--border-light);">
+          <div style="width:${pct}%;height:100%;background:${barColor};border-radius:999px;transition:width 0.5s ease;"></div>
+        </div>
+      </div>`;
+  }
+
+  const monthly = data.monthly || [];
+  if (monthly.length) {
+    const maxM = Math.max(1, ...monthly.map(m => Math.abs(m.net_pnl)));
+    chartHtml += '<div style="font-size:11px;color:var(--mute);text-transform:uppercase;font-weight:700;margin-top:8px;">Monthly Realized Net P&amp;L</div>';
+    for (const m of monthly) {
+      const mPct = Math.min(100, Math.round((Math.abs(m.net_pnl) / maxM) * 100));
+      const mCol = m.net_pnl >= 0 ? '#7997fc' : 'var(--danger)';
+      chartHtml += `
+        <div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;font-family:var(--font-mono);margin-bottom:4px;">
+            <span>${esc(m.month)} (${m.trades} trades)</span>
+            <b style="color:${mCol};">${m.net_pnl >= 0 ? '+' : ''}₹${Number(m.net_pnl).toLocaleString('en-IN')}</b>
+          </div>
+          <div style="height:10px;background:var(--card);border-radius:999px;overflow:hidden;">
+            <div style="width:${mPct}%;height:100%;background:${mCol};border-radius:999px;"></div>
+          </div>
+        </div>`;
+    }
+  }
+  chartBox.innerHTML = chartHtml;
+
+  // Entries Table
+  const entries = data.entries || [];
+  entriesBody.innerHTML = entries.map(e => {
+    const pnlCol = e.realized_pnl >= 0 ? 'var(--ok)' : 'var(--danger)';
+    const pnlSign = e.realized_pnl >= 0 ? '+' : '';
+    const stratBadge = e.strategy === 'Short Strangle'
+      ? '<span class="tag tag-blue">Short Strangle</span>'
+      : '<span class="tag tag-safe">Cash-Secured Put</span>';
+    return `
+      <tr>
+        <td style="font-weight:700;color:var(--mute);">${esc(e.id)}</td>
+        <td style="font-weight:800;color:var(--ink);">${esc(e.symbol)}</td>
+        <td>${stratBadge}</td>
+        <td style="font-size:11.5px;">${esc(e.pe_leg)} | ${esc(e.ce_leg)}</td>
+        <td>₹${e.net_credit} → ₹${e.exit_debit}</td>
+        <td>${e.lot_size}</td>
+        <td style="color:${pnlCol};font-weight:800;">${pnlSign}₹${Number(e.realized_pnl).toLocaleString('en-IN')}</td>
+        <td style="color:var(--warn);font-weight:700;">${e.roi_pct}%</td>
+        <td style="font-family:var(--font-sans);font-size:11.5px;color:var(--mute);">${esc(e.notes || '')}</td>
+      </tr>`;
+  }).join('') || '<tr><td colspan="9" style="text-align:center;padding:20px;">No closed trades logged yet.</td></tr>';
+}
+
+async function loadTradeLog() {
+  try {
+    const clientEntries = getSavedTradeLogEntries();
+    const r = await fetch("/api/trade-log", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-key": key },
+      body: JSON.stringify({ client_entries: clientEntries })
+    });
+    if (r.status === 401) {
+      key = prompt("App Password:") || "";
+      localStorage.setItem("key", key);
+      return loadTradeLog();
+    }
+    const d = await r.json();
+    if (r.ok) renderTradeLogAnalytics(d);
+  } catch (e) {}
+}
+
+async function saveNewTradeLogEntry() {
+  const payload = {
+    symbol: $('tl_sym').value.trim().toUpperCase(),
+    strategy: $('tl_strat').value,
+    lot_size: parseInt($('tl_qty').value) || 1,
+    net_credit: parseFloat($('tl_cred').value) || 0,
+    exit_debit: parseFloat($('tl_deb').value) || 0,
+    margin_used: parseFloat($('tl_marg').value) || 100000,
+    notes: $('tl_notes').value.trim()
+  };
+  const r = await fetch("/api/trade-log/add", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-key": key },
+    body: JSON.stringify(payload)
+  });
+  if (r.ok) {
+    const d = await r.json();
+    if (d.entry) {
+      const saved = getSavedTradeLogEntries();
+      saved.unshift(d.entry);
+      setSavedTradeLogEntries(saved);
+    }
+    $('add_tradelog_box').style.display = 'none';
+    if (d.analytics) renderTradeLogAnalytics(d.analytics);
+  }
+}
+
+async function closeStrangleToTradeLog(pos) {
+  const defaultDebit = ((pos.pe_leg?.ltp || 0) + (pos.ce_leg?.ltp || 0)).toFixed(2);
+  const input = prompt(
+    `✅ पोजीशन क्लोज़ करें: ${pos.symbol} (${pos.expiry})
+` +
+    `Total Credit: ₹${pos.total_credit}/sh | वर्तमान Exit Debit (PE+CE LTP): ₹${defaultDebit}/sh
+
+` +
+    `वास्तविक Exit Debit दर्ज करें (या सीधे OK दबाएं):`,
+    defaultDebit
+  );
+  if (input === null) return;
+  const exitDebit = parseFloat(input) || 0;
+
+  if (pos.id) {
+    const savedM = getSavedManualStrangles().filter(x => String(x.id) !== String(pos.id));
+    setSavedManualStrangles(savedM);
+  }
+
+  const r = await fetch("/api/live-strangles/close-to-log", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-key": key },
+    body: JSON.stringify({
+      id: pos.id || "",
+      symbol: pos.symbol,
+      expiry: pos.expiry,
+      qty: pos.qty,
+      total_credit: pos.total_credit,
+      exit_debit: exitDebit,
+      margin_used: Math.round((pos.spot_price || 1000) * (pos.qty || 1) * 0.20),
+      pe_leg_str: pos.pe_leg ? `${pos.pe_leg.strike} PE @ ${pos.pe_leg.avg_price}` : "-",
+      ce_leg_str: pos.ce_leg ? `${pos.ce_leg.strike} CE @ ${pos.ce_leg.avg_price}` : "-"
+    })
+  });
+  if (r.ok) {
+    const d = await r.json();
+    if (d.entry) {
+      const saved = getSavedTradeLogEntries();
+      saved.unshift(d.entry);
+      setSavedTradeLogEntries(saved);
+    }
+    alert(`🎉 ${pos.symbol} क्लोज़ होकर Trade Log में दर्ज हो गया! Realized P&L: ₹${d.entry.realized_pnl}`);
+    loadLiveStrangles(false);
+    switchTab('tradelog');
+  }
+}
+
+// Mean Reversion + Momentum + Sentiment Screener & Backtester (YouDomo Strategy)
+async function loadMeanReversion(isSilent = false) {
+  if (isRefreshingTab) return;
+  const syms = $('mr_syms').value.trim();
+  if (!syms) return;
+
+  isRefreshingTab = true;
+  const btn = $('btn_mr');
+  const tbody = $('mr_body');
+
+  btn.disabled = true;
+  btn.textContent = "⏳ Running Mean Reversion & Backtest...";
+  if (!isSilent) {
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">Bollinger Bands (20,2), RSI(14), Money Flow Index (MFI 14) और 1-Year Algo vs Buy &amp; Hold बैकटेस्ट चल रहा है...</td></tr>';
+  }
+
+  try {
+    const r = await fetch(`/api/mean-reversion-screener?symbols=${encodeURIComponent(syms)}`, {
+      headers: { "x-key": key }
+    });
+    if (r.status === 401) {
+      isRefreshingTab = false;
+      key = prompt("App Password:") || "";
+      localStorage.setItem("key", key);
+      btn.disabled = false;
+      btn.textContent = "📉 Scan Mean Reversion + Backtest";
+      return loadMeanReversion(false);
+    }
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "Failed to run Mean Reversion screener");
+
+    $('mr_as_of').textContent = d.as_of_ist ? `As of: ${d.as_of_ist}` : "";
+
+    let rowsHtml = '';
+    for (const s of (d.results || [])) {
+      let sigBadge = '<span class="tag tag-blue">⚪ HOLD</span>';
+      if (s.signal === "BUY") sigBadge = '<span class="tag tag-safe">🟢 OVERSOLD BUY</span>';
+      else if (s.signal === "BUY_CAUTION") sigBadge = '<span class="tag tag-warn">🟡 OVERSOLD (NEWS RISK)</span>';
+      else if (s.signal === "SELL") sigBadge = '<span class="tag tag-hot">🔴 OVERBOUGHT SELL</span>';
+
+      const bt = s.backtest || {};
+      const algoRet = bt.algo_return_pct != null ? `${bt.algo_return_pct > 0 ? '+' : ''}${bt.algo_return_pct}%` : '-';
+      const bhRet = bt.bh_return_pct != null ? `${bt.bh_return_pct > 0 ? '+' : ''}${bt.bh_return_pct}%` : '-';
+      const alphaVal = bt.alpha_pct != null ? Number(bt.alpha_pct) : null;
+      const alphaColor = alphaVal != null ? (alphaVal >= 0 ? 'var(--ok)' : 'var(--danger)') : 'var(--mute)';
+      const alphaTxt = alphaVal != null ? `${alphaVal >= 0 ? '+' : ''}${alphaVal.toFixed(2)}%` : '-';
+
+      const sentBadge = String(s.sentiment || '').includes('BEARISH')
+        ? '<span class="tag tag-hot">⚠️ BEARISH NEWS</span>'
+        : '<span class="tag tag-safe">✅ BULLISH/OK</span>';
+
+      const rsiColor = s.rsi14 < 32 ? 'var(--ok)' : (s.rsi14 > 68 ? 'var(--danger)' : 'var(--ink)');
+      const mfiColor = s.mfi14 < 25 ? 'var(--ok)' : (s.mfi14 > 75 ? 'var(--danger)' : 'var(--ink)');
+
+      rowsHtml += `
+        <tr>
+          <td style="font-weight:700;color:var(--ink);">${esc(s.symbol)}</td>
+          <td>
+            <div>${sigBadge}</div>
+            <div style="font-size:10.5px;color:var(--mute);font-family:var(--font-sans);margin-top:3px;">${esc(s.option_play || '')}</div>
+          </td>
+          <td>
+            <div><b>₹${Number(s.close || 0).toFixed(2)}</b></div>
+            <div style="font-size:10.5px;color:var(--mute);">BB: ₹${s.bb_lower ?? '-'} — ₹${s.bb_upper ?? '-'}</div>
+          </td>
+          <td>
+            <span style="color:${rsiColor};font-weight:700;">RSI: ${s.rsi14 ?? '-'}</span><br>
+            <span style="color:${mfiColor};font-weight:700;">MFI: ${s.mfi14 ?? '-'}</span>
+          </td>
+          <td style="color:${(bt.algo_return_pct || 0) >= 0 ? 'var(--ok)' : 'var(--danger)'};font-weight:700;">
+            ${algoRet} <div style="font-size:10px;color:var(--mute);font-weight:400;">(${bt.buy_signals_count || 0}B / ${bt.sell_signals_count || 0}S)</div>
+          </td>
+          <td style="color:var(--mute);">${bhRet}</td>
+          <td style="color:${alphaColor};font-weight:800;">${alphaTxt}</td>
+          <td>${sentBadge}</td>
+          <td>
+            <button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="openChartInBox('mr_chart_box', 'mr_tv_inner', '${esc(s.symbol)}', 'D')">📊 Daily</button>
+          </td>
+        </tr>`;
+    }
+
+    tbody.innerHTML = rowsHtml || '<tr><td colspan="9" style="text-align:center;padding:20px;">No results returned.</td></tr>';
+  } catch (e) {
+    if (!isSilent) {
+      tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
+    }
+  } finally {
+    isRefreshingTab = false;
+    btn.disabled = false;
+    btn.textContent = "📉 Scan Mean Reversion + Backtest";
+  }
+}
+
 // Pro Setups Scanner
 async function loadProStrategies(isSilent = false) {
   if (isRefreshingTab) return;
@@ -1774,7 +2309,7 @@ async function loadProStrategies(isSilent = false) {
   btn.textContent = "⏳ Scanning Pro Setups...";
   if (!isSilent) {
     orbBody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">15m ORB + VWAP डेटा लोड हो रहा है...</td></tr>';
-    swingBody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">Daily 200-EMA, RSI और NR7 डेटा लोड हो रहा है...</td></tr>';
+    swingBody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">Daily 200-EMA, RSI और NR7 डेटा लोड हो रहा है...</td></tr>';
   }
 
   try {
@@ -1842,7 +2377,7 @@ async function loadProStrategies(isSilent = false) {
           <td><button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="openChartInBox('pro_chart_box', 'pro_tv_inner', '${esc(sw.symbol)}', 'D')">📊 Daily</button></td>
         </tr>`;
     }
-    swingBody.innerHTML = swingHtml || '<tr><td colspan="8" style="text-align:center;padding:20px;">No Daily data.</td></tr>';
+    swingBody.innerHTML = swingHtml || '<tr><td colspan="9" style="text-align:center;padding:20px;">No Daily data.</td></tr>';
   } catch (e) {
     orbBody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
   } finally {
@@ -2024,6 +2559,30 @@ function render(d) {
   for (const s of d.results) {
     if (s.headlines && s.headlines.length && !newsHtml) {
       newsHtml = `<div class="news-ticker"><b>Latest News Catalyst:</b> ${esc(s.headlines[0])}</div>`;
+    }
+    if (s.buy_setup && s.buy_setup.score >= 4) {
+      const b = s.buy_setup;
+      const isCall = b.opt_type === 'CE';
+      const convTag = b.badge_level === 'HIGH'
+        ? `<span class="tag tag-safe">🎯 ${esc(b.conviction)}</span>`
+        : `<span class="tag tag-warn">⚡ ${esc(b.conviction)}</span>`;
+      const actionColor = isCall ? 'var(--ok)' : 'var(--danger)';
+      icHtml += `
+        <div class="ic-card" style="border-color:rgba(56, 97, 251, 0.55);background:linear-gradient(135deg, rgba(56, 97, 251, 0.12), rgba(14, 203, 129, 0.08));">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+            <span style="font-weight:800;font-size:14px;font-family:var(--font-mono);color:${actionColor};">🚀 BUY ${esc(b.contract)} (${esc(b.expiry)})</span>
+            ${convTag}
+          </div>
+          <div style="font-size:12px;font-family:var(--font-mono);color:var(--ink);margin-bottom:6px;">
+            <div>Entry: <b>₹${b.ltp}</b> &nbsp;|&nbsp; SL (-25%): <span style="color:var(--danger);">₹${b.sl_price}</span> &nbsp;|&nbsp; T1 (+40%): <span style="color:var(--ok);font-weight:700;">₹${b.target_1}</span></div>
+            <div style="color:var(--mute);font-size:11px;margin-top:3px;font-family:var(--font-sans);">✅ ${esc((b.reasons || []).join(' • '))}</div>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:12px;font-family:var(--font-mono);border-top:1px solid rgba(255,255,255,0.08);padding-top:6px;">
+            <span style="color:var(--warn);">1-Lot Cap: ₹${Number(b.capital_1_lot).toLocaleString('en-IN')}</span>
+            <span style="color:var(--ok);">T1 Profit: +₹${Number(b.t1_profit).toLocaleString('en-IN')}</span>
+            <span style="color:var(--danger);">Max Risk: -₹${Number(b.max_risk).toLocaleString('en-IN')}</span>
+          </div>
+        </div>`;
     }
     if (s.iron_condor) {
       const ic = s.iron_condor;
