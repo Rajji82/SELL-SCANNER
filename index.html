@@ -7,6 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <title>AlphaOption Pro | Scanner & Auto-Trading Bot</title>
 <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -339,16 +340,98 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
   </div>
 </div>
 
+
+<!-- SaaS Subscription & License Key Activation Modal (4 Plans: ₹500/wk, ₹2000/mo, ₹5000/6mo, ₹9000/yr) -->
+<div id="sub_modal" class="modal-overlay" style="display:none;">
+  <div class="modal-box" style="max-width:740px;background:linear-gradient(180deg, #131a29, #0e131f);border:1px solid rgba(56, 97, 251, 0.5);">
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:14px;">
+      <div>
+        <span class="tag tag-safe">ALPHAOPTION PRO PLANS</span>
+        <h2 style="font-size:18px;font-weight:800;margin-top:4px;color:var(--ink);">💎 अपना सब्सक्रिप्शन प्लान चुनें (Choose Your Plan)</h2>
+      </div>
+      <button class="btn btn-outline" style="padding:4px 10px;font-size:12px;" onclick="closeSubscriptionModal()">✕ Close</button>
+    </div>
+
+    <!-- 4 Interactive Plan Cards -->
+    <div id="plan_cards_grid" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));gap:10px;margin-bottom:14px;">
+      <div class="plan-pick-card" id="plan_card_WEEKLY" onclick="selectSubPlan('WEEKLY')" style="cursor:pointer;background:var(--panel);border:1px solid var(--border-light);border-radius:10px;padding:12px;text-align:center;transition:all 0.2s;">
+        <span class="tag tag-blue" style="font-size:9.5px;">7 DAYS TRIAL</span>
+        <div style="font-size:20px;font-weight:800;font-family:var(--font-mono);color:var(--ink);margin:6px 0 2px;">₹500</div>
+        <div style="font-size:12px;font-weight:700;color:var(--mute);">1 Week (7 Days)</div>
+      </div>
+
+      <div class="plan-pick-card" id="plan_card_MONTHLY" onclick="selectSubPlan('MONTHLY')" style="cursor:pointer;background:rgba(56, 97, 251, 0.14);border:2px solid var(--accent);border-radius:10px;padding:12px;text-align:center;transition:all 0.2s;">
+        <span class="tag tag-warn" style="font-size:9.5px;">POPULAR</span>
+        <div style="font-size:20px;font-weight:800;font-family:var(--font-mono);color:var(--ink);margin:6px 0 2px;">₹2,000</div>
+        <div style="font-size:12px;font-weight:700;color:var(--ink);">1 Month (30 Days)</div>
+      </div>
+
+      <div class="plan-pick-card" id="plan_card_HALF_YEAR" onclick="selectSubPlan('HALF_YEAR')" style="cursor:pointer;background:var(--panel);border:1px solid var(--border-light);border-radius:10px;padding:12px;text-align:center;transition:all 0.2s;">
+        <span class="tag tag-safe" style="font-size:9.5px;">SAVE ₹7,000</span>
+        <div style="font-size:20px;font-weight:800;font-family:var(--font-mono);color:var(--ok);margin:6px 0 2px;">₹5,000</div>
+        <div style="font-size:12px;font-weight:700;color:var(--mute);">6 Months (180 Days)</div>
+      </div>
+
+      <div class="plan-pick-card" id="plan_card_YEARLY" onclick="selectSubPlan('YEARLY')" style="cursor:pointer;background:var(--panel);border:1px solid var(--border-light);border-radius:10px;padding:12px;text-align:center;transition:all 0.2s;">
+        <span class="tag tag-hot" style="font-size:9.5px;">BEST VALUE • SAVE ₹15K</span>
+        <div style="font-size:20px;font-weight:800;font-family:var(--font-mono);color:var(--warn);margin:6px 0 2px;">₹9,000</div>
+        <div style="font-size:12px;font-weight:700;color:var(--mute);">1 Year (365 Days)</div>
+      </div>
+    </div>
+
+    <!-- Two Columns: Left = Already have License Key | Right = Pay for Selected Plan -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(280px, 1fr));gap:14px;">
+      <!-- Box A: Activate Existing License Key -->
+      <div style="background:var(--panel);border:1px solid var(--border-light);border-radius:10px;padding:14px;">
+        <h3 style="font-size:13.5px;font-weight:700;color:var(--ok);margin-bottom:6px;">🔑 पहले से License Key है?</h3>
+        <p style="font-size:11.5px;color:var(--mute);margin-bottom:10px;">पेमेंट के बाद मिली अपनी <b>ALPHA-XXXX-XXXX-XXXX</b> की (या Admin Password) यहाँ डालें:</p>
+        <input type="text" id="sub_license_input" placeholder="ALPHA-XXXX-XXXX-XXXX" style="font-family:var(--font-mono);text-transform:uppercase;margin-bottom:10px;">
+        <button class="btn btn-success" style="width:100%;padding:10px;" onclick="activateLicenseKey()">🚀 Activate Access</button>
+        <div id="sub_activate_msg" style="font-size:11.5px;margin-top:8px;"></div>
+      </div>
+
+      <!-- Box B: Buy Selected Plan -->
+      <div style="background:var(--panel);border:1px solid rgba(56, 97, 251, 0.5);border-radius:10px;padding:14px;">
+        <h3 id="selected_plan_heading" style="font-size:13.5px;font-weight:700;color:#7997fc;margin-bottom:6px;">💳 Selected: 1 Month Pro — ₹2,000</h3>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px;">
+          <input type="text" id="buy_name" placeholder="आपका पूरा नाम (Full Name)">
+          <input type="text" id="buy_phone" placeholder="WhatsApp / Mobile Number">
+          <input type="email" id="buy_email" placeholder="Email ID (Optional)">
+        </div>
+
+        <!-- Instant Razorpay Button -->
+        <button id="btn_pay_razorpay" class="btn" style="width:100%;padding:10px;margin-bottom:8px;display:none;" onclick="startRazorpayCheckout()">
+          ⚡ Pay ₹2,000 Instantly (UPI / Card)
+        </button>
+
+        <!-- Direct UPI QR / UTR Submission Box -->
+        <div style="background:var(--card);border:1px dashed var(--border-light);border-radius:8px;padding:10px;font-size:11.5px;">
+          <div style="color:var(--warn);font-weight:700;margin-bottom:4px;">📲 Direct UPI Payment (GPay / PhonePe / Paytm):</div>
+          <div style="font-family:var(--font-mono);color:var(--ink);margin-bottom:6px;">
+            UPI ID: <b id="display_upi_id">yourname@okaxis</b> &nbsp;|&nbsp; Pay: <b id="display_plan_amt">₹2,000</b>
+          </div>
+          <input type="text" id="buy_utr" placeholder="पेमेंट के बाद 12-अंकों का UTR / Ref No. डालें" style="font-size:12px;padding:8px;margin-bottom:8px;">
+          <button class="btn btn-outline" style="width:100%;padding:8px;border-color:var(--ok);color:var(--ok);" onclick="submitUpiPayment()">
+            ✅ Submit UTR &amp; Request Key
+          </button>
+        </div>
+        <div id="sub_buy_msg" style="font-size:11.5px;margin-top:8px;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <header>
   <div class="brand">
     <span class="brand-badge">PRO</span>
     <span>AlphaOption Bot</span>
   </div>
-  <div class="market-status">
+  <div class="market-status" style="gap:10px;flex-wrap:wrap;">
+    <span id="sub_plan_badge" class="tag tag-warn" style="cursor:pointer;" onclick="openSubscriptionModal()">🔒 Free / Locked</span>
+    <button class="btn btn-success" style="padding:5px 12px;font-size:11.5px;font-weight:800;" onclick="openSubscriptionModal()">💎 Plans (₹500 – ₹9,000)</button>
+    <button class="btn btn-outline" id="btn_open_admin" style="padding:5px 10px;font-size:11.5px;display:none;" onclick="switchTab('admin')">👑 Admin Panel</button>
     <div class="status-dot"></div>
     <span id="market_clock">09:15:00 IST</span>
-    <span style="color:var(--border-light);">|</span>
-    <span id="bot_status_txt">Connected</span>
   </div>
 </header>
 
@@ -494,6 +577,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     <button class="tab-btn" id="tab_mr" onclick="switchTab('meanrev')">📉 Mean Reversion (BB + RSI + MFI)</button>
     <button class="tab-btn" id="tab_tradelog" onclick="switchTab('tradelog')">📒 Trade Log &amp; Strategy P&amp;L</button>
     <button class="tab-btn" id="tab_bt" onclick="switchTab('backtest')">Historical Backtester</button>
+    <button class="tab-btn" id="tab_admin" onclick="switchTab('admin')">👑 Subscribers &amp; Revenue</button>
   </div>
 
   <!-- TAB 1: SCANNER + AUTO IRON CONDOR BUILDER -->
@@ -1002,6 +1086,105 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     </div>
   </div>
 
+  <!-- TAB 8: OWNER ADMIN PANEL (SUBSCRIBERS, REVENUE & 1-CLICK KEY GENERATOR) -->
+  <div id="view_admin" style="display:none;">
+    <div class="toolbar" style="justify-content:space-between;align-items:center;">
+      <div>
+        <h3 style="font-size:15px;font-weight:700;">👑 Subscription Business Dashboard (₹2,000 / Month)</h3>
+        <p style="font-size:12px;color:var(--mute);">
+          नए कस्टमर्स को 30-दिन की License Key जारी करें, UPI पेमेंट अप्रूव करें और अपनी मासिक आय (MRR) ट्रैक करें
+        </p>
+      </div>
+      <button class="btn btn-outline" style="padding:7px 14px;font-size:12px;" onclick="loadAdminSubscribers()">🔄 Refresh Subscribers</button>
+    </div>
+
+    <!-- Revenue & Subscriber KPIs -->
+    <div class="kpi-grid" style="margin-bottom:18px;">
+      <div class="kpi-card success">
+        <div class="kpi-label">Active Subscribers</div>
+        <div class="kpi-val" id="adm_active_cnt">0</div>
+      </div>
+      <div class="kpi-card accent">
+        <div class="kpi-label">Monthly Recurring Revenue (MRR)</div>
+        <div class="kpi-val" id="adm_mrr">₹0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Total Revenue Collected</div>
+        <div class="kpi-val" id="adm_tot_rev">₹0</div>
+      </div>
+      <div class="kpi-card danger">
+        <div class="kpi-label">Pending UPI Approvals</div>
+        <div class="kpi-val" id="adm_pend_cnt">0</div>
+      </div>
+    </div>
+
+    <!-- Generate New Subscriber License Key Box -->
+    <div class="bot-dock" style="background:var(--panel);margin-bottom:18px;">
+      <h4 style="font-size:13.5px;font-weight:700;color:var(--ok);margin-bottom:10px;">🔑 नया 30-दिन का Subscriber License Key बनाएं (1-Click)</h4>
+      <div class="bot-params-grid" style="margin-top:0;grid-template-columns:repeat(auto-fit, minmax(140px, 1fr));">
+        <div class="param-box"><label>Customer Name</label><input type="text" id="adm_new_name" placeholder="Rahul Sharma"></div>
+        <div class="param-box"><label>Mobile / WhatsApp</label><input type="text" id="adm_new_phone" placeholder="9876543210"></div>
+        <div class="param-box"><label>Select Plan</label>
+          <select id="adm_new_plan" onchange="syncAdminPlanFields()">
+            <option value="WEEKLY">1 Week — ₹500 (7 Days)</option>
+            <option value="MONTHLY" selected>1 Month — ₹2,000 (30 Days)</option>
+            <option value="HALF_YEAR">6 Months — ₹5,000 (180 Days)</option>
+            <option value="YEARLY">1 Year — ₹9,000 (365 Days)</option>
+          </select>
+        </div>
+        <div class="param-box"><label>Validity (Days)</label><input type="number" id="adm_new_days" value="30"></div>
+        <div class="param-box"><label>Amount Paid (₹)</label><input type="number" id="adm_new_amt" value="2000"></div>
+        <div class="param-box"><label>Payment Ref / UTR</label><input type="text" id="adm_new_ref" value="UPI-PAID"></div>
+        <div class="param-box" style="display:flex;align-items:flex-end;">
+          <button class="btn btn-success" style="width:100%;padding:9px;" onclick="adminGenerateKey()">⚡ Generate Key</button>
+        </div>
+      </div>
+      <div id="adm_generated_banner" style="display:none;margin-top:12px;padding:12px;border-radius:8px;background:var(--ok-bg);border:1px solid var(--ok);font-family:var(--font-mono);font-size:13px;"></div>
+    </div>
+
+    <!-- Pending UPI Payment Requests -->
+    <div id="adm_pending_wrap" style="margin-bottom:18px;display:none;">
+      <h4 style="font-size:13.5px;font-weight:700;color:var(--warn);margin-bottom:8px;">⏳ Pending UPI Payment Requests (Approve to Issue Key)</h4>
+      <div class="trend-table-wrap">
+        <table class="trend-table">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Name</th>
+              <th>Mobile</th>
+              <th>Plan</th>
+              <th>UTR / Ref No.</th>
+              <th>Amount</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="adm_pending_body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Active & Past Subscribers Table -->
+    <h4 style="font-size:13.5px;font-weight:700;color:var(--ink);margin-bottom:8px;">👥 All Subscribers &amp; License Keys</h4>
+    <div class="trend-table-wrap">
+      <table class="trend-table">
+        <thead>
+          <tr>
+            <th>License Key</th>
+            <th>Customer</th>
+            <th>Mobile</th>
+            <th>Plan / Paid</th>
+            <th>Status</th>
+            <th>Expires On</th>
+            <th>Controls</th>
+          </tr>
+        </thead>
+        <tbody id="adm_subs_body">
+          <tr><td colspan="7" style="text-align:center;padding:20px;color:var(--mute);">Admin Password se login karke subscribers dekhein...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
   <!-- Legal Footer -->
   <div style="margin-top:40px;padding:16px 0;border-top:1px solid var(--border);font-size:11.5px;color:var(--mute);text-align:center;line-height:1.6;">
     <b>SEBI Statutory Regulatory Disclaimer:</b> This software is for technical analysis and workflow automation purposes only. The platform does not offer investment advisory or tips. F&O trading carries high capital risk.
@@ -1045,6 +1228,7 @@ function switchTab(t) {
   $('tab_mr').classList.toggle('active', t === 'meanrev');
   $('tab_tradelog').classList.toggle('active', t === 'tradelog');
   $('tab_bt').classList.toggle('active', t === 'backtest');
+  $('tab_admin').classList.toggle('active', t === 'admin');
 
   $('view_scanner').style.display = t === 'scanner' ? 'block' : 'none';
   $('view_orderflow').style.display = t === 'orderflow' ? 'block' : 'none';
@@ -1055,6 +1239,7 @@ function switchTab(t) {
   $('view_meanrev').style.display = t === 'meanrev' ? 'block' : 'none';
   $('view_tradelog').style.display = t === 'tradelog' ? 'block' : 'none';
   $('view_backtest').style.display = t === 'backtest' ? 'block' : 'none';
+  $('view_admin').style.display = t === 'admin' ? 'block' : 'none';
 
   if (ofTimer) { clearInterval(ofTimer); ofTimer = null; }
 
@@ -1064,6 +1249,7 @@ function switchTab(t) {
   if (t === 'pro') loadProStrategies(false);
   if (t === 'meanrev') loadMeanReversion(false);
   if (t === 'tradelog') loadTradeLog();
+  if (t === 'admin') loadAdminSubscribers();
   if (t === 'orderflow') {
     loadOrderFlow(false);
     ofTimer = setInterval(() => {
@@ -1993,6 +2179,328 @@ async function loadCustomStrategy(isSilent = false) {
 }
 
 
+
+
+// ---- SaaS Subscription & Admin Panel Logic (4 Plans: ₹500/wk, ₹2000/mo, ₹5000/6mo, ₹9000/yr) ----
+const PLAN_CATALOG = {
+  WEEKLY:    { code: "WEEKLY",    label: "1 Week Starter (7 Days)",   price_inr: 500,  days: 7 },
+  MONTHLY:   { code: "MONTHLY",   label: "1 Month Pro (30 Days)",     price_inr: 2000, days: 30 },
+  HALF_YEAR: { code: "HALF_YEAR", label: "6 Months Pro (180 Days)",   price_inr: 5000, days: 180 },
+  YEARLY:    { code: "YEARLY",    label: "1 Year VIP (365 Days)",     price_inr: 9000, days: 365 }
+};
+let selectedPlanCode = "MONTHLY";
+let subPublicCfg = { razorpay_enabled: false, razorpay_key_id: "", upi_id: "yourname@okaxis" };
+
+function selectSubPlan(code) {
+  selectedPlanCode = PLAN_CATALOG[code] ? code : "MONTHLY";
+  const plan = PLAN_CATALOG[selectedPlanCode];
+
+  Object.keys(PLAN_CATALOG).forEach(k => {
+    const el = $('plan_card_' + k);
+    if (!el) return;
+    if (k === selectedPlanCode) {
+      el.style.border = "2px solid var(--accent)";
+      el.style.background = "rgba(56, 97, 251, 0.14)";
+    } else {
+      el.style.border = "1px solid var(--border-light)";
+      el.style.background = "var(--panel)";
+    }
+  });
+
+  if ($('selected_plan_heading')) {
+    $('selected_plan_heading').textContent = `💳 Selected: ${plan.label} — ₹${plan.price_inr.toLocaleString('en-IN')}`;
+  }
+  if ($('display_plan_amt')) {
+    $('display_plan_amt').textContent = `₹${plan.price_inr.toLocaleString('en-IN')}`;
+  }
+  if ($('btn_pay_razorpay')) {
+    $('btn_pay_razorpay').textContent = `⚡ Pay ₹${plan.price_inr.toLocaleString('en-IN')} Instantly (UPI / Card)`;
+  }
+}
+
+function syncAdminPlanFields() {
+  const code = $('adm_new_plan')?.value || "MONTHLY";
+  const plan = PLAN_CATALOG[code] || PLAN_CATALOG.MONTHLY;
+  if ($('adm_new_days')) $('adm_new_days').value = plan.days;
+  if ($('adm_new_amt')) $('adm_new_amt').value = plan.price_inr;
+}
+
+async function initSubscriptionSystem() {
+  selectSubPlan("MONTHLY");
+  try {
+    const r = await fetch("/api/subscription/config");
+    if (r.ok) {
+      subPublicCfg = await r.json();
+      if ($('display_upi_id')) $('display_upi_id').textContent = subPublicCfg.upi_id || "yourname@okaxis";
+      if (subPublicCfg.razorpay_enabled && $('btn_pay_razorpay')) {
+        $('btn_pay_razorpay').style.display = "block";
+      }
+    }
+  } catch (e) {}
+
+  if (key) {
+    $('sub_license_input').value = key;
+    await refreshSubscriptionBadge();
+  } else {
+    setTimeout(() => openSubscriptionModal(), 800);
+  }
+}
+
+async function refreshSubscriptionBadge() {
+  const badge = $('sub_plan_badge');
+  const adminBtn = $('btn_open_admin');
+  if (!key) {
+    badge.className = "tag tag-warn";
+    badge.textContent = "🔒 Locked (Enter Key)";
+    return false;
+  }
+  try {
+    const r = await fetch("/api/subscription/status", { headers: { "x-key": key } });
+    if (r.ok) {
+      const d = await r.json();
+      if (d.role === "ADMIN") {
+        badge.className = "tag tag-safe";
+        badge.textContent = "👑 ADMIN (UNLIMITED)";
+        if (adminBtn) adminBtn.style.display = "inline-flex";
+      } else {
+        badge.className = "tag tag-safe";
+        badge.textContent = `✅ PRO (${d.days_left}d left)`;
+      }
+      return true;
+    } else {
+      const err = await r.json();
+      badge.className = "tag tag-hot";
+      badge.textContent = "❌ Expired / Invalid Key";
+      if ($('sub_activate_msg')) {
+        $('sub_activate_msg').innerHTML = `<span style="color:var(--danger);">${esc(err.detail || 'Invalid Key')}</span>`;
+      }
+      return false;
+    }
+  } catch (e) {
+    return false;
+  }
+}
+
+function openSubscriptionModal() {
+  $('sub_modal').style.display = "flex";
+}
+
+function closeSubscriptionModal() {
+  $('sub_modal').style.display = "none";
+}
+
+async function activateLicenseKey() {
+  const val = $('sub_license_input').value.trim();
+  if (!val) return;
+  key = val;
+  localStorage.setItem("key", key);
+  const ok = await refreshSubscriptionBadge();
+  if (ok) {
+    $('sub_activate_msg').innerHTML = '<span style="color:var(--ok);font-weight:700;">✅ Access Activated! Loading live dashboard...</span>';
+    setTimeout(() => {
+      closeSubscriptionModal();
+      loadLiveStrangles(false);
+    }, 700);
+  }
+}
+
+async function startRazorpayCheckout() {
+  const name = $('buy_name').value.trim();
+  const phone = $('buy_phone').value.trim();
+  const email = $('buy_email').value.trim();
+  const msgBox = $('sub_buy_msg');
+  const plan = PLAN_CATALOG[selectedPlanCode] || PLAN_CATALOG.MONTHLY;
+  if (!name || !phone) {
+    msgBox.innerHTML = '<span style="color:var(--danger);">Kripya Name aur Mobile Number bharein.</span>';
+    return;
+  }
+
+  msgBox.innerHTML = '<span style="color:var(--mute);">Creating Razorpay order...</span>';
+  try {
+    const r = await fetch("/api/subscription/create-razorpay-order", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, phone, email, plan_code: plan.code })
+    });
+    const order = await r.json();
+    if (!r.ok) throw new Error(order.detail || "Order failed");
+
+    const options = {
+      key: order.key_id,
+      amount: order.amount,
+      currency: order.currency,
+      name: "AlphaOption Pro",
+      description: `${plan.label} Subscription`,
+      order_id: order.order_id,
+      prefill: { name, contact: phone, email },
+      theme: { color: "#3861fb" },
+      handler: async function (response) {
+        const vr = await fetch("/api/subscription/verify-razorpay", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...response, name, phone, email, plan_code: plan.code })
+        });
+        const vd = await vr.json();
+        if (vr.ok && vd.subscription) {
+          const newKey = vd.subscription.license_key;
+          key = newKey;
+          localStorage.setItem("key", newKey);
+          $('sub_license_input').value = newKey;
+          await refreshSubscriptionBadge();
+          msgBox.innerHTML = `<div style="color:var(--ok);font-weight:700;padding:8px;background:var(--ok-bg);border-radius:6px;">🎉 Payment Successful! (${esc(plan.label)}) Aapki License Key: <b>${esc(newKey)}</b></div>`;
+        }
+      }
+    };
+    const rzp = new Razorpay(options);
+    rzp.open();
+  } catch (e) {
+    msgBox.innerHTML = `<span style="color:var(--danger);">${esc(e.message)}</span>`;
+  }
+}
+
+async function submitUpiPayment() {
+  const name = $('buy_name').value.trim();
+  const phone = $('buy_phone').value.trim();
+  const utr = $('buy_utr').value.trim();
+  const msgBox = $('sub_buy_msg');
+  const plan = PLAN_CATALOG[selectedPlanCode] || PLAN_CATALOG.MONTHLY;
+  if (!name || !phone || utr.length < 6) {
+    msgBox.innerHTML = '<span style="color:var(--danger);">Name, Mobile aur sahi UTR number daalein.</span>';
+    return;
+  }
+  try {
+    const r = await fetch("/api/subscription/submit-upi", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, phone, utr, plan_code: plan.code })
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "Failed");
+    msgBox.innerHTML = `<span style="color:var(--ok);font-weight:700;">✅ ${esc(d.message)}</span>`;
+  } catch (e) {
+    msgBox.innerHTML = `<span style="color:var(--danger);">${esc(e.message)}</span>`;
+  }
+}
+
+async function loadAdminSubscribers() {
+  try {
+    const r = await fetch("/api/admin/subscribers", { headers: { "x-key": key } });
+    if (r.status === 401) {
+      $('adm_subs_body').innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--danger);padding:20px;">Sirf Admin Password (APP_TOKEN) se hi yeh panel khulega.</td></tr>';
+      return;
+    }
+    const d = await r.json();
+    const st = d.stats || {};
+    $('adm_active_cnt').textContent = st.active_subscribers || 0;
+    $('adm_mrr').textContent = "₹" + Number(st.mrr_inr || 0).toLocaleString('en-IN');
+    $('adm_tot_rev').textContent = "₹" + Number(st.total_revenue_inr || 0).toLocaleString('en-IN');
+
+    const pend = (d.payment_requests || []).filter(x => x.status === "PENDING");
+    $('adm_pend_cnt').textContent = pend.length;
+
+    const pendWrap = $('adm_pending_wrap');
+    if (pend.length) {
+      pendWrap.style.display = "block";
+      $('adm_pending_body').innerHTML = pend.map(p => {
+        const pInfo = PLAN_CATALOG[p.plan_code] || PLAN_CATALOG.MONTHLY;
+        return `
+        <tr>
+          <td>${esc(p.created_at)}</td>
+          <td style="font-weight:700;">${esc(p.name)}</td>
+          <td>${esc(p.phone)}</td>
+          <td><span class="tag tag-blue">${esc(pInfo.label)}</span></td>
+          <td style="color:var(--warn);font-weight:700;">${esc(p.utr_number)}</td>
+          <td>₹${p.amount}</td>
+          <td>
+            <button class="btn btn-success" style="padding:4px 10px;font-size:11px;" onclick="approveUpiRequest('${esc(p.req_id)}', '${esc(p.name)}', '${esc(p.phone)}', '${esc(p.utr_number)}', '${esc(pInfo.code)}')">
+              ✅ Approve (${pInfo.days}d Key)
+            </button>
+          </td>
+        </tr>`;
+      }).join('');
+    } else {
+      pendWrap.style.display = "none";
+    }
+
+    const subs = d.subscribers || [];
+    $('adm_subs_body').innerHTML = subs.map(s => {
+      const isAct = s.status === "ACTIVE";
+      const stBadge = isAct ? '<span class="tag tag-safe">ACTIVE</span>' : `<span class="tag tag-hot">${esc(s.status)}</span>`;
+      const waText = encodeURIComponent(`Namaste ${s.name}! Aapka AlphaOption Pro (${s.plan_name || 'Pro Plan'}) subscription active ho gaya hai.
+
+Website: https://sell-scanner.onrender.com/
+License Key: ${s.license_key}
+Valid Till: ${s.expires_at.slice(0,10)}`);
+      return `
+        <tr>
+          <td style="font-weight:800;color:#7997fc;">${esc(s.license_key)}</td>
+          <td style="font-weight:700;">${esc(s.name)}</td>
+          <td>${esc(s.phone || '-')}</td>
+          <td><span style="font-size:11px;color:var(--mute);">${esc(s.plan_name || '')}</span><br><b>₹${s.amount_paid}</b></td>
+          <td>${stBadge}</td>
+          <td>${esc(String(s.expires_at).slice(0, 10))}</td>
+          <td style="display:flex;gap:5px;flex-wrap:wrap;">
+            <a href="https://wa.me/91${esc(String(s.phone || '').replace(/\D/g,''))}?text=${waText}" target="_blank" class="btn btn-outline" style="padding:3px 8px;font-size:11px;text-decoration:none;color:var(--ok);border-color:var(--ok);">📲 WhatsApp</a>
+            <button class="btn btn-outline" style="padding:3px 7px;font-size:10.5px;" onclick="toggleSubscriberKey('${esc(s.license_key)}', 'EXTEND', 7)">+7d</button>
+            <button class="btn btn-outline" style="padding:3px 7px;font-size:10.5px;" onclick="toggleSubscriberKey('${esc(s.license_key)}', 'EXTEND', 30)">+30d</button>
+            <button class="btn btn-outline" style="padding:3px 7px;font-size:10.5px;" onclick="toggleSubscriberKey('${esc(s.license_key)}', 'EXTEND', 180)">+6m</button>
+            <button class="btn btn-outline" style="padding:3px 7px;font-size:10.5px;" onclick="toggleSubscriberKey('${esc(s.license_key)}', 'EXTEND', 365)">+1yr</button>
+            <button class="btn btn-outline" style="padding:3px 7px;font-size:10.5px;color:var(--danger);" onclick="toggleSubscriberKey('${esc(s.license_key)}', '${isAct ? 'SUSPEND' : 'ACTIVATE'}', 30)">${isAct ? 'Block' : 'Unblock'}</button>
+          </td>
+        </tr>
+      `;
+    }).join('') || '<tr><td colspan="7" style="text-align:center;padding:20px;">Abhi tak koi subscriber nahi hai. Upar se pehla License Key banayein!</td></tr>';
+  } catch (e) {}
+}
+
+async function adminGenerateKey() {
+  const name = $('adm_new_name').value.trim();
+  const phone = $('adm_new_phone').value.trim();
+  const plan_code = $('adm_new_plan')?.value || "MONTHLY";
+  const days = parseInt($('adm_new_days').value) || 30;
+  const amount = parseFloat($('adm_new_amt').value) || 2000;
+  const payment_ref = $('adm_new_ref').value.trim() || "MANUAL";
+  if (!name) { alert("Customer Name daalein"); return; }
+
+  const r = await fetch("/api/admin/create-key", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-key": key },
+    body: JSON.stringify({ name, phone, plan_code, days, amount, payment_ref })
+  });
+  const d = await r.json();
+  if (r.ok && d.subscription) {
+    const sub = d.subscription;
+    const banner = $('adm_generated_banner');
+    banner.style.display = "block";
+    banner.innerHTML = `🎉 New Key Created for <b>${esc(sub.name)}</b> (${days} days): <span style="font-size:15px;color:#fff;background:var(--accent);padding:2px 8px;border-radius:4px;">${esc(sub.license_key)}</span> (Valid till ${esc(sub.expires_at)})`;
+    loadAdminSubscribers();
+  }
+}
+
+async function approveUpiRequest(req_id, name, phone, utr, plan_code) {
+  const plan = PLAN_CATALOG[plan_code] || PLAN_CATALOG.MONTHLY;
+  const r = await fetch("/api/admin/create-key", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-key": key },
+    body: JSON.stringify({ req_id, name, phone, plan_code: plan.code, days: plan.days, amount: plan.price_inr, payment_ref: "UTR:" + utr })
+  });
+  const d = await r.json();
+  if (r.ok && d.subscription) {
+    alert(`✅ Approved (${plan.label})! Key for ${name}: ${d.subscription.license_key}`);
+    loadAdminSubscribers();
+  }
+}
+
+async function toggleSubscriberKey(license_key, action, days = 30) {
+  await fetch("/api/admin/toggle-key", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-key": key },
+    body: JSON.stringify({ license_key, action, days })
+  });
+  loadAdminSubscribers();
+}
+
+initSubscriptionSystem();
 
 // Trade Log & Strategy P&L Analytics (Short Strangle vs Cash-Secured Put + Visual Charts)
 function toggleAddTradeLogForm() {
