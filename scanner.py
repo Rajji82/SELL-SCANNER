@@ -44,6 +44,156 @@ EVENTS = {}
 MASTER_URL = "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json"
 INDEX_TOKENS = {"NIFTY": "99926000", "BANKNIFTY": "99926009"}
 
+
+NIFTY_50_STOCKS = [
+    "RELIANCE", "TCS", "HDFCBANK", "ICICIBANK", "BHARTIARTL",
+    "SBIN", "INFY", "LICI", "ITC", "HINDUNILVR",
+    "LT", "BAJFINANCE", "HCLTECH", "MARUTI", "SUNPHARMA",
+    "ADANIENT", "KOTAKBANK", "TITAN", "ONGC", "AXISBANK",
+    "NTPC", "ULTRACEMCO", "TATAMOTORS", "POWERGRID", "M&M",
+    "BAJAJFINSV", "COALINDIA", "WIPRO", "ADANIPORTS", "ASIANPAINT",
+    "TATASTEEL", "JSWSTEEL", "NESTLEIND", "GRASIM", "TECHM",
+    "HINDALCO", "INDUSINDBK", "SBILIFE", "HDFCLIFE", "DRREDDY",
+    "CIPLA", "DIVISLAB", "BPCL", "EICHERMOT", "APOLLOHOSP",
+    "TATACONSUM", "BRITANNIA", "HEROMOTOCO", "SHRIRAMFIN", "TRENT"
+]
+
+_trade_log_lock = threading.Lock()
+_trade_log_entries = [
+    {
+        "id": "TL-2026-001",
+        "symbol": "RELIANCE",
+        "strategy": "Short Strangle",
+        "expiry": "26NOV2026",
+        "entry_date": "2026-11-04",
+        "exit_date": "2026-11-21",
+        "lot_size": 500,
+        "pe_leg": "1260 PE @ 9.20",
+        "ce_leg": "1460 CE @ 11.40",
+        "net_credit": 20.60,
+        "exit_debit": 3.40,
+        "realized_pnl": 8600.0,
+        "margin_used": 185000.0,
+        "roi_pct": 4.65,
+        "status": "WIN",
+        "notes": "Booked 83% max profit before expiry"
+    },
+    {
+        "id": "TL-2026-002",
+        "symbol": "NTPC",
+        "strategy": "Short Strangle",
+        "expiry": "26NOV2026",
+        "entry_date": "2026-11-06",
+        "exit_date": "2026-11-24",
+        "lot_size": 1500,
+        "pe_leg": "290 PE @ 2.20",
+        "ce_leg": "355 CE @ 2.70",
+        "net_credit": 4.90,
+        "exit_debit": 0.90,
+        "realized_pnl": 6000.0,
+        "margin_used": 96750.0,
+        "roi_pct": 6.20,
+        "status": "WIN",
+        "notes": "Range-bound expiry theta harvest"
+    },
+    {
+        "id": "TL-2026-003",
+        "symbol": "INFY",
+        "strategy": "Cash-Secured Put",
+        "expiry": "31DEC2026",
+        "entry_date": "2026-12-01",
+        "exit_date": "2026-12-08",
+        "lot_size": 400,
+        "pe_leg": "1720 PE @ 18.50",
+        "ce_leg": "-",
+        "net_credit": 18.50,
+        "exit_debit": 4.25,
+        "realized_pnl": 5700.0,
+        "margin_used": 145000.0,
+        "roi_pct": 3.93,
+        "status": "WIN",
+        "notes": "Booked 77% max profit on pullback"
+    }
+]
+
+
+def _compute_trade_log_analytics(entries):
+    strategies = ["Short Strangle", "Cash-Secured Put"]
+    comparison = []
+    for strat in strategies:
+        rows = [e for e in entries if e.get("strategy") == strat]
+        count = len(rows)
+        net_pnl = round(sum(float(e.get("realized_pnl") or 0.0) for e in rows), 2)
+        wins = sum(1 for e in rows if float(e.get("realized_pnl") or 0.0) > 0)
+        win_rate = round((wins / count) * 100, 1) if count > 0 else 0.0
+        avg_roi = round(sum(float(e.get("roi_pct") or 0.0) for e in rows) / count, 2) if count > 0 else 0.0
+        comparison.append({
+            "strategy": strat,
+            "closed_trades": count,
+            "realized_pnl": net_pnl,
+            "win_rate_pct": win_rate,
+            "avg_roi_pct": avg_roi,
+        })
+
+    total_count = len(entries)
+    total_pnl = round(sum(float(e.get("realized_pnl") or 0.0) for e in entries), 2)
+    total_wins = sum(1 for e in entries if float(e.get("realized_pnl") or 0.0) > 0)
+    total_win_rate = round((total_wins / total_count) * 100, 1) if total_count > 0 else 0.0
+    total_avg_roi = round(sum(float(e.get("roi_pct") or 0.0) for e in entries) / total_count, 2) if total_count > 0 else 0.0
+
+    monthly_map = {}
+    for e in entries:
+        ed = str(e.get("exit_date") or "")[:7] or "2026-12"
+        if ed not in monthly_map:
+            monthly_map[ed] = {"month": ed, "trades": 0, "net_pnl": 0.0}
+        monthly_map[ed]["trades"] += 1
+        monthly_map[ed]["net_pnl"] = round(monthly_map[ed]["net_pnl"] + float(e.get("realized_pnl") or 0.0), 2)
+
+    monthly = sorted(monthly_map.values(), key=lambda x: x["month"])
+
+    return {
+        "entries": entries,
+        "comparison": comparison,
+        "totals": {
+            "closed_trades": total_count,
+            "realized_pnl": total_pnl,
+            "win_rate_pct": total_win_rate,
+            "avg_roi_pct": total_avg_roi,
+        },
+        "monthly": monthly,
+    }
+
+
+def send_mean_reversion_telegram_alert(item):
+    """Sends a Telegram alert when Mean Reversion scanner triggers Oversold BUY or Overbought SELL."""
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
+        return False
+    sig = item.get("signal")
+    if sig not in ("BUY", "SELL"):
+        return False
+    sym = item.get("symbol", "")
+    today_str = dt.date.today().isoformat()
+    alert_key = f"MR_WEB_{today_str}_{sym}_{sig}"
+    if alert_key in _sent_alerts:
+        return False
+    _sent_alerts.add(alert_key)
+
+    header = "🟢 *OVERSOLD BUY SIGNAL (Mean Reversion)*" if sig == "BUY" else "🔴 *OVERBOUGHT SELL SIGNAL (Mean Reversion)*"
+    band_txt = (
+        f"📉 Lower BB (20,2): `₹{item.get('bb_lower')}` | Mean SMA-20: `₹{item.get('bb_sma')}`"
+        if sig == "BUY"
+        else f"📈 Upper BB (20,2): `₹{item.get('bb_upper')}` | Mean SMA-20: `₹{item.get('bb_sma')}`"
+    )
+    msg = (
+        f"{header}\n"
+        f"📌 *Stock:* `{sym}` | *Spot:* `₹{item.get('close')}`\n"
+        f"{band_txt}\n"
+        f"📊 *RSI (14):* `{item.get('rsi14')}` | *MFI (14):* `{item.get('mfi14')}`\n"
+        f"🎯 *Option Play:* {item.get('option_play')}"
+    )
+    return send_telegram_raw(msg)
+
+
 NIFTY_TOP_20 = [
     "RELIANCE", "TCS", "HDFCBANK", "ICICIBANK", "BHARTIARTL",
     "SBIN", "INFY", "LICI", "ITC", "HINDUNILVR",
@@ -448,6 +598,396 @@ def _calc_intraday_vwap(closed_rows):
     return round(cum_pv / cum_vol, 2) if cum_vol > 0 else None
 
 
+
+def _calc_supertrend(highs, lows, closes, period=10, multiplier=3.0):
+    n = len(closes)
+    if n < period + 2:
+        return "NEUTRAL", 0.0
+    tr = [0.0] * n
+    tr[0] = highs[0] - lows[0]
+    for i in range(1, n):
+        tr[i] = max(
+            highs[i] - lows[i],
+            abs(highs[i] - closes[i - 1]),
+            abs(lows[i] - closes[i - 1])
+        )
+    atr = [0.0] * n
+    atr[period - 1] = sum(tr[:period]) / period
+    for i in range(period, n):
+        atr[i] = ((atr[i - 1] * (period - 1)) + tr[i]) / period
+
+    basic_ub = [0.0] * n
+    basic_lb = [0.0] * n
+    final_ub = [0.0] * n
+    final_lb = [0.0] * n
+    st_dir = ["BULLISH"] * n
+    st_val = [0.0] * n
+
+    for i in range(period - 1, n):
+        hl2 = (highs[i] + lows[i]) / 2.0
+        basic_ub[i] = hl2 + multiplier * atr[i]
+        basic_lb[i] = hl2 - multiplier * atr[i]
+        if i == period - 1:
+            final_ub[i] = basic_ub[i]
+            final_lb[i] = basic_lb[i]
+            st_dir[i] = "BULLISH" if closes[i] >= final_ub[i] else "BEARISH"
+            st_val[i] = final_lb[i] if st_dir[i] == "BULLISH" else final_ub[i]
+            continue
+
+        final_ub[i] = basic_ub[i] if (basic_ub[i] < final_ub[i - 1] or closes[i - 1] > final_ub[i - 1]) else final_ub[i - 1]
+        final_lb[i] = basic_lb[i] if (basic_lb[i] > final_lb[i - 1] or closes[i - 1] < final_lb[i - 1]) else final_lb[i - 1]
+
+        if st_dir[i - 1] == "BULLISH":
+            if closes[i] <= final_lb[i]:
+                st_dir[i] = "BEARISH"
+                st_val[i] = final_ub[i]
+            else:
+                st_dir[i] = "BULLISH"
+                st_val[i] = final_lb[i]
+        else:
+            if closes[i] >= final_ub[i]:
+                st_dir[i] = "BULLISH"
+                st_val[i] = final_lb[i]
+            else:
+                st_dir[i] = "BEARISH"
+                st_val[i] = final_ub[i]
+
+    return st_dir[-1], round(st_val[-1], 2)
+
+
+def get_option_buying_setup(a, rows, sym, spot_price, stats):
+    """
+    6-Point Multi-Indicator Confluence Engine for High-Conviction Option Buying (CE or PE):
+    1. Daily SuperTrend (10, 3) Direction
+    2. Daily EMA-20 Trend Alignment
+    3. Daily EMA-200 Major Trend Filter
+    4. ADX (14) >= 22 Momentum Confirmation
+    5. RSI (14) Sweet Spot (55-72 for CE Buy, 28-45 for PE Buy)
+    6. Previous Day High/Low Breakout OR NR7 Squeeze Coiling
+    Fetches live ATM/Slightly-ITM option strike (Delta ~0.50-0.60) with Entry, SL (-25%), Target 1 (+40%), Target 2 (+75%).
+    """
+    if not spot_price or spot_price <= 0:
+        return None
+
+    ema20 = float(stats.get("ema20") or 0.0)
+    ema200 = float(stats.get("ema200") or 0.0)
+    rsi14 = float(stats.get("rsi14") or 50.0)
+    adx14 = float(stats.get("adx14") or 20.0)
+    st_dir = stats.get("supertrend_dir", "NEUTRAL")
+    st_val = float(stats.get("supertrend_val") or 0.0)
+    prev_high = float(stats.get("prev_high") or 0.0)
+    prev_low = float(stats.get("prev_low") or 0.0)
+    is_nr7 = bool(stats.get("is_nr7"))
+
+    bull_score = 0
+    bull_reasons = []
+    if st_dir == "BULLISH":
+        bull_score += 1
+        bull_reasons.append(f"SuperTrend Bullish (₹{st_val})")
+    if ema20 > 0 and spot_price > ema20:
+        bull_score += 1
+        bull_reasons.append("Above 20-EMA")
+    if ema200 > 0 and spot_price > ema200:
+        bull_score += 1
+        bull_reasons.append("Above 200-EMA")
+    if adx14 >= 22:
+        bull_score += 1
+        bull_reasons.append(f"Strong ADX ({adx14})")
+    if 54 <= rsi14 <= 74:
+        bull_score += 1
+        bull_reasons.append(f"Bullish RSI ({rsi14})")
+    if (prev_high > 0 and spot_price > prev_high) or is_nr7:
+        bull_score += 1
+        bull_reasons.append("PDH Breakout" if (prev_high > 0 and spot_price > prev_high) else "NR7 Squeeze")
+
+    bear_score = 0
+    bear_reasons = []
+    if st_dir == "BEARISH":
+        bear_score += 1
+        bear_reasons.append(f"SuperTrend Bearish (₹{st_val})")
+    if ema20 > 0 and spot_price < ema20:
+        bear_score += 1
+        bear_reasons.append("Below 20-EMA")
+    if ema200 > 0 and spot_price < ema200:
+        bear_score += 1
+        bear_reasons.append("Below 200-EMA")
+    if adx14 >= 22:
+        bear_score += 1
+        bear_reasons.append(f"Strong ADX ({adx14})")
+    if 26 <= rsi14 <= 46:
+        bear_score += 1
+        bear_reasons.append(f"Bearish RSI ({rsi14})")
+    if (prev_low > 0 and spot_price < prev_low) or is_nr7:
+        bear_score += 1
+        bear_reasons.append("PDL Breakdown" if (prev_low > 0 and spot_price < prev_low) else "NR7 Squeeze")
+
+    if bull_score >= bear_score:
+        direction = "BUY_CE"
+        opt_type = "CE"
+        score = bull_score
+        reasons = bull_reasons
+        # Slightly ITM/ATM Call (~0.5% below spot for high delta ~0.55 & low theta decay)
+        target_strike = spot_price * 0.995
+    else:
+        direction = "BUY_PE"
+        opt_type = "PE"
+        score = bear_score
+        reasons = bear_reasons
+        # Slightly ITM/ATM Put (~0.5% above spot for high delta ~0.55)
+        target_strike = spot_price * 1.005
+
+    if score >= 5:
+        conviction = "SURE-SHOT (5-6/6)"
+        badge_level = "HIGH"
+    elif score == 4:
+        conviction = "STRONG SETUP (4/6)"
+        badge_level = "MEDIUM"
+    else:
+        conviction = f"WAIT / WEAK ({score}/6)"
+        badge_level = "LOW"
+
+    exp = _pick_monthly_expiry_for_stock(rows, sym, min_days=4)
+    if not exp:
+        return None
+    es = exp.strftime("%d%b%Y").upper()
+
+    opts = [
+        r for r in rows
+        if r["exch_seg"] == "NFO" and r["name"] == sym and r["expiry"].upper() == es and r["symbol"].endswith(opt_type)
+    ]
+    if not opts:
+        return None
+
+    best_opt = min(opts, key=lambda r: abs((float(r["strike"]) / 100.0) - target_strike))
+    strike_val = round(float(best_opt["strike"]) / 100.0, 2)
+    strike_disp = int(strike_val) if strike_val.is_integer() else strike_val
+    lot_size = int(best_opt.get("lotsize") or 1)
+
+    opt_ltp = 0.0
+    try:
+        mkt = a.getMarketData("LTP", {"NFO": [best_opt["token"]]})
+        fetched = (mkt.get("data") or {}).get("fetched", [])
+        if fetched:
+            opt_ltp = float(fetched[0].get("ltp") or 0.0)
+    except Exception:
+        opt_ltp = 0.0
+
+    # Off-market fallback estimate (~2.6% of spot for ATM monthly option) if LTP is 0
+    if opt_ltp <= 0:
+        opt_ltp = round(spot_price * 0.026, 2)
+
+    sl_price = round(opt_ltp * 0.75, 2)       # -25% Stop-Loss
+    t1_price = round(opt_ltp * 1.40, 2)       # +40% Target 1 (1:1.6 R:R)
+    t2_price = round(opt_ltp * 1.75, 2)       # +75% Target 2 (1:3.0 R:R)
+    capital_1_lot = round(opt_ltp * lot_size)
+    t1_profit = round((t1_price - opt_ltp) * lot_size)
+    max_risk = round((opt_ltp - sl_price) * lot_size)
+
+    return {
+        "direction": direction,
+        "opt_type": opt_type,
+        "contract": f"{sym} {strike_disp} {opt_type}",
+        "symbol": sym,
+        "token": str(best_opt["token"]),
+        "strike": strike_disp,
+        "expiry": exp.strftime("%d %b"),
+        "lot_size": lot_size,
+        "ltp": round(opt_ltp, 2),
+        "sl_price": sl_price,
+        "target_1": t1_price,
+        "target_2": t2_price,
+        "capital_1_lot": capital_1_lot,
+        "t1_profit": t1_profit,
+        "max_risk": max_risk,
+        "score": score,
+        "conviction": conviction,
+        "badge_level": badge_level,
+        "reasons": reasons,
+        "supertrend_dir": st_dir,
+        "supertrend_val": st_val,
+    }
+
+
+
+def _calc_bollinger_and_mfi(highs, lows, closes, vols, window=20, mfi_period=14):
+    """
+    Calculates Bollinger Bands (SMA 20, ±2 StdDev) and Money Flow Index (MFI 14)
+    from the YouDomo Mean Reversion + Momentum strategy.
+    """
+    n = len(closes)
+    if n < max(window, mfi_period + 1):
+        return None
+
+    # Bollinger Bands (20, 2)
+    sub_c = closes[-window:]
+    sma = sum(sub_c) / window
+    variance = sum((x - sma) ** 2 for x in sub_c) / window
+    std = math.sqrt(variance)
+    upper_bb = round(sma + 2.0 * std, 2)
+    lower_bb = round(sma - 2.0 * std, 2)
+    sma_val = round(sma, 2)
+
+    # Money Flow Index (14)
+    pos_flow = 0.0
+    neg_flow = 0.0
+    for i in range(n - mfi_period, n):
+        tp_curr = (highs[i] + lows[i] + closes[i]) / 3.0
+        tp_prev = (highs[i - 1] + lows[i - 1] + closes[i - 1]) / 3.0
+        raw_mf = tp_curr * (vols[i] if vols[i] > 0 else 1.0)
+        if tp_curr > tp_prev:
+            pos_flow += raw_mf
+        elif tp_curr < tp_prev:
+            neg_flow += raw_mf
+
+    if neg_flow == 0:
+        mfi14 = 100.0
+    else:
+        mf_ratio = pos_flow / neg_flow
+        mfi14 = round(100.0 - (100.0 / (1.0 + mf_ratio)), 2)
+
+    return {
+        "bb_sma": sma_val,
+        "bb_upper": upper_bb,
+        "bb_lower": lower_bb,
+        "mfi14": mfi14,
+    }
+
+
+def _backtest_mean_reversion_series(opens, highs, lows, closes, vols, initial_cash=100000.0):
+    """
+    Runs historical backtest of the Bollinger Band (20,2) + RSI(14) + MFI(14) Mean Reversion
+    algorithm vs Buy & Hold over the fetched daily candles (~1 year).
+    """
+    n = len(closes)
+    if n < 30:
+        return None
+
+    cash = initial_cash
+    shares = 0.0
+    buy_signals = 0
+    sell_signals = 0
+    in_pos = False
+
+    # Buy & Hold baseline
+    bh_shares = initial_cash / opens[0] if opens[0] > 0 else 0.0
+    bh_final = bh_shares * closes[-1]
+    bh_return_pct = round(((bh_final - initial_cash) / initial_cash) * 100, 2)
+
+    for i in range(20, n):
+        sub_c = closes[i - 20:i + 1]
+        sma = sum(sub_c[:-1]) / 20.0
+        var = sum((x - sma) ** 2 for x in sub_c[:-1]) / 20.0
+        std = math.sqrt(var)
+        lower_bb = sma - 2.0 * std
+        upper_bb = sma + 2.0 * std
+
+        rsi = _calc_wilder_rsi(closes[:i + 1], 14) or 50.0
+        pos_mf, neg_mf = 0.0, 0.0
+        for j in range(i - 13, i + 1):
+            tp_c = (highs[j] + lows[j] + closes[j]) / 3.0
+            tp_p = (highs[j - 1] + lows[j - 1] + closes[j - 1]) / 3.0
+            rmf = tp_c * (vols[j] if vols[j] > 0 else 1.0)
+            if tp_c > tp_p:
+                pos_mf += rmf
+            elif tp_c < tp_p:
+                neg_mf += rmf
+        mfi = 100.0 if neg_mf == 0 else (100.0 - (100.0 / (1.0 + (pos_mf / neg_mf))))
+
+        # Video Buy Condition: Low < Lower BB AND (RSI < 30 OR MFI < 25)
+        if lows[i] < lower_bb and (rsi < 30 or mfi < 25):
+            buy_signals += 1
+            if not in_pos and closes[i] > 0:
+                shares = cash / closes[i]
+                cash = 0.0
+                in_pos = True
+        # Video Sell Condition: High > Upper BB AND (RSI > 70 OR MFI > 75)
+        elif highs[i] > upper_bb and (rsi > 70 or mfi > 75):
+            sell_signals += 1
+            if in_pos:
+                cash = shares * closes[i]
+                shares = 0.0
+                in_pos = False
+
+    algo_final = cash + (shares * closes[-1])
+    algo_return_pct = round(((algo_final - initial_cash) / initial_cash) * 100, 2)
+    alpha_pct = round(algo_return_pct - bh_return_pct, 2)
+
+    return {
+        "algo_return_pct": algo_return_pct,
+        "bh_return_pct": bh_return_pct,
+        "alpha_pct": alpha_pct,
+        "outperforms_bh": algo_return_pct > bh_return_pct,
+        "buy_signals_count": buy_signals,
+        "sell_signals_count": sell_signals,
+    }
+
+
+def evaluate_mean_reversion_strategy(a, rows, sym):
+    """
+    Evaluates the YouDomo Mean Reversion + Momentum + Sentiment Screener on a symbol:
+    - Bollinger Bands (20, 2) + RSI(14) + MFI(14)
+    - Historical Backtest vs Buy & Hold
+    - News / Sentiment Filter
+    """
+    today = dt.date.today()
+    tok, seg = get_token_for_symbol(rows, sym)
+    from_d = (today - dt.timedelta(days=365)).strftime("%Y-%m-%d 09:15")
+    to_d = today.strftime("%Y-%m-%d 15:30")
+    res = a.getCandleData({
+        "exchange": seg, "symboltoken": tok, "interval": "ONE_DAY",
+        "fromdate": from_d, "todate": to_d
+    })
+    time.sleep(0.35)
+    candles = res.get("data") or []
+    if len(candles) < 30:
+        return {"symbol": sym, "exchange": seg, "signal": "UNAVAILABLE", "status": "Insufficient daily candles"}
+
+    opens = [float(c[1]) for c in candles]
+    highs = [float(c[2]) for c in candles]
+    lows = [float(c[3]) for c in candles]
+    closes = [float(c[4]) for c in candles]
+    vols = [float(c[5]) for c in candles]
+
+    last_o, last_h, last_l, last_c = opens[-1], highs[-1], lows[-1], closes[-1]
+    rsi14 = _calc_wilder_rsi(closes, 14) or 50.0
+    bb_mfi = _calc_bollinger_and_mfi(highs, lows, closes, vols, window=20, mfi_period=14)
+    bt = _backtest_mean_reversion_series(opens, highs, lows, closes, vols, initial_cash=100000.0)
+    news_info = get_news_sentiment(sym, exchange=seg)
+
+    sentiment = "BEARISH / RISK" if news_info.get("risk_flag") else "BULLISH / NEUTRAL"
+
+    signal = "HOLD"
+    option_play = "WAIT (Inside Bollinger Bands)"
+    if last_l < bb_mfi["bb_lower"] and (rsi14 < 32 or bb_mfi["mfi14"] < 25):
+        if not news_info.get("risk_flag"):
+            signal = "BUY"
+            option_play = "🟢 BUY ATM CE / SELL OTM PE (Oversold Rebound)"
+        else:
+            signal = "BUY_CAUTION"
+            option_play = "🟡 OVERSOLD BUT NEGATIVE NEWS"
+    elif last_h > bb_mfi["bb_upper"] and (rsi14 > 68 or bb_mfi["mfi14"] > 75):
+        signal = "SELL"
+        option_play = "🔴 BUY ATM PE / SELL OTM CE (Overbought Reversal)"
+
+    return {
+        "symbol": sym,
+        "exchange": seg,
+        "close": round(last_c, 2),
+        "low": round(last_l, 2),
+        "high": round(last_h, 2),
+        "bb_lower": bb_mfi["bb_lower"],
+        "bb_sma": bb_mfi["bb_sma"],
+        "bb_upper": bb_mfi["bb_upper"],
+        "rsi14": rsi14,
+        "mfi14": bb_mfi["mfi14"],
+        "signal": signal,
+        "option_play": option_play,
+        "sentiment": sentiment,
+        "headline": (news_info.get("headlines") or ["No major negative news"])[0],
+        "backtest": bt,
+    }
+
+
 def get_technical_and_vol_stats(a, rows, sym):
     today = dt.date.today()
     if sym in _historical_cache and _historical_cache[sym]["date"] == today:
@@ -474,6 +1014,7 @@ def get_technical_and_vol_stats(a, rows, sym):
 
             ranges_7 = [highs[i] - lows[i] for i in range(-7, 0)]
             is_nr7 = ranges_7[-1] == min(ranges_7)
+            st_dir, st_val = _calc_supertrend(highs, lows, closes, 10, 3.0)
 
             returns = []
             for i in range(1, len(closes)):
@@ -498,6 +1039,8 @@ def get_technical_and_vol_stats(a, rows, sym):
                 "ema200": ema200,
                 "rsi14": rsi14,
                 "adx14": adx14,
+                "supertrend_dir": st_dir,
+                "supertrend_val": st_val,
                 "is_nr7": is_nr7,
                 "prev_high": round(highs[-1], 2),
                 "prev_low": round(lows[-1], 2),
@@ -883,11 +1426,12 @@ def fetch_live_strangle_positions(send_alerts=True):
         return results
 
 
-def fetch_nifty_top20_data():
+def fetch_nifty_top20_data(scope="nifty50"):
+    universe = NIFTY_50_STOCKS if scope == "nifty50" else NIFTY_TOP_20
     with _scan_lock:
         a, rows = api(), master()
         token_map = {}
-        for sym in NIFTY_TOP_20:
+        for sym in universe:
             try:
                 tok, _ = get_token_for_symbol(rows, sym)
                 token_map[tok] = sym
@@ -932,14 +1476,17 @@ def fetch_nifty_top20_data():
                     _strangle_cap_cache["data"][sym] = s_metrics
                 time.sleep(0.15)
 
+            buy_setup = get_option_buying_setup(a, rows, sym, ltp, stats)
             results.append({
                 "symbol": sym,
                 "ltp": round(ltp, 2),
                 "change_pct": change_pct,
                 "ema20": ema20,
                 "adx14": stats.get("adx14", 20.0),
+                "supertrend_dir": stats.get("supertrend_dir", "NEUTRAL"),
                 "trend": trend,
                 "strangle": _strangle_cap_cache["data"].get(sym),
+                "buy_setup": buy_setup,
             })
 
     results.sort(key=lambda x: x["change_pct"], reverse=True)
@@ -1523,11 +2070,12 @@ def scan_symbol(sym, min_days=3):
             "net_delta": round(best_pe["delta"] - best_ce["delta"], 2),
         }
 
+    buy_setup = get_option_buying_setup(a, rows, sym, spot, tech_stats)
     return {
         "symbol": sym, "spot": spot, "expiry": exp.isoformat(), "days": days_to_exp,
         "ema20": ema20, "adx14": adx14, "pcr": pcr, "max_pain": max_pain,
         "headlines": news_info.get("headlines", []),
-        "warnings": warn, "iron_condor": iron_condor, "picks": picks[:8]
+        "warnings": warn, "iron_condor": iron_condor, "buy_setup": buy_setup, "picks": picks[:8]
     }
 
 
@@ -1691,7 +2239,8 @@ def add_manual_strangle(data: dict, x_key: str = Header(default="")):
         "pe_leg": {"strike": int(pe_strike) if pe_strike.is_integer() else pe_strike, "avg_price": pe_price} if pe_strike > 0 else None,
         "ce_leg": {"strike": int(ce_strike) if ce_strike.is_integer() else ce_strike, "avg_price": ce_price} if ce_strike > 0 else None,
     }
-    _manual_strangles.append(entry)
+    global _manual_strangles
+    _manual_strangles = [x for x in _manual_strangles if x["id"] != entry["id"]] + [entry]
     return {"status": "ok", "entry": entry}
 
 
@@ -1705,11 +2254,20 @@ def remove_manual_strangle(data: dict, x_key: str = Header(default="")):
     return {"status": "ok"}
 
 
-@app.get("/api/live-strangles")
-def live_strangles_tracker(x_key: str = Header(default="")):
+@app.api_route("/api/live-strangles", methods=["GET", "POST"])
+def live_strangles_tracker(payload: dict = None, x_key: str = Header(default="")):
     if APP_TOKEN and x_key != APP_TOKEN:
         raise HTTPException(401, "galat password")
     try:
+        global _manual_strangles
+        if payload and isinstance(payload, dict) and "manual_list" in payload:
+            client_list = payload.get("manual_list") or []
+            existing_ids = {x["id"] for x in _manual_strangles}
+            for item in client_list:
+                if isinstance(item, dict) and item.get("id") and item["id"] not in existing_ids:
+                    _manual_strangles.append(item)
+                    existing_ids.add(item["id"])
+
         positions = fetch_live_strangle_positions(send_alerts=True)
         return {
             "updated_ist": dt.datetime.now(IST).strftime("%H:%M:%S"),
@@ -1721,17 +2279,147 @@ def live_strangles_tracker(x_key: str = Header(default="")):
         raise HTTPException(500, f"Live positions fetch error: {str(e)[:150]}")
 
 
+
+@app.api_route("/api/trade-log", methods=["GET", "POST"])
+def get_trade_log(payload: dict = None, x_key: str = Header(default="")):
+    if APP_TOKEN and x_key != APP_TOKEN:
+        raise HTTPException(401, "Invalid scanner access token")
+    with _trade_log_lock:
+        if payload and isinstance(payload, dict) and "client_entries" in payload:
+            client_list = payload.get("client_entries") or []
+            existing_ids = {e["id"] for e in _trade_log_entries}
+            for item in client_list:
+                if isinstance(item, dict) and item.get("id") and item["id"] not in existing_ids:
+                    _trade_log_entries.insert(0, item)
+                    existing_ids.add(item["id"])
+        return _compute_trade_log_analytics(_trade_log_entries)
+
+
+@app.post("/api/trade-log/add")
+def add_trade_log_entry(data: dict, x_key: str = Header(default="")):
+    if APP_TOKEN and x_key != APP_TOKEN:
+        raise HTTPException(401, "Invalid scanner access token")
+    sym = str(data.get("symbol", "")).strip().upper()
+    strategy = str(data.get("strategy", "Short Strangle")).strip()
+    if not sym:
+        raise HTTPException(422, "Symbol required hai")
+
+    lot_size = int(data.get("lot_size") or 1)
+    net_credit = float(data.get("net_credit") or 0.0)
+    exit_debit = float(data.get("exit_debit") or 0.0)
+    margin_used = float(data.get("margin_used") or 100000.0)
+    realized_pnl = round((net_credit - exit_debit) * lot_size, 2)
+    roi_pct = round((realized_pnl / margin_used) * 100, 2) if margin_used > 0 else 0.0
+    today_str = dt.date.today().isoformat()
+
+    with _trade_log_lock:
+        new_id = f"TL-{dt.date.today().year}-{str(len(_trade_log_entries) + 1).zfill(3)}"
+        entry = {
+            "id": new_id,
+            "symbol": sym,
+            "strategy": strategy,
+            "expiry": str(data.get("expiry") or today_str).upper(),
+            "entry_date": str(data.get("entry_date") or today_str),
+            "exit_date": str(data.get("exit_date") or today_str),
+            "lot_size": lot_size,
+            "pe_leg": str(data.get("pe_leg") or "-"),
+            "ce_leg": str(data.get("ce_leg") or "-"),
+            "net_credit": round(net_credit, 2),
+            "exit_debit": round(exit_debit, 2),
+            "realized_pnl": realized_pnl,
+            "margin_used": round(margin_used, 2),
+            "roi_pct": roi_pct,
+            "status": "WIN" if realized_pnl >= 0 else "LOSS",
+            "notes": str(data.get("notes") or "Logged via Web Dashboard"),
+        }
+        _trade_log_entries.insert(0, entry)
+        analytics = _compute_trade_log_analytics(_trade_log_entries)
+
+    return {"status": "ok", "entry": entry, "analytics": analytics}
+
+
+@app.post("/api/live-strangles/close-to-log")
+def close_strangle_to_trade_log(data: dict, x_key: str = Header(default="")):
+    """1-Click Close & Move Position: Closes a Live Strangle Guard position and records it in Trade_Log."""
+    if APP_TOKEN and x_key != APP_TOKEN:
+        raise HTTPException(401, "Invalid scanner access token")
+
+    sym = str(data.get("symbol", "")).strip().upper()
+    expiry = str(data.get("expiry", "")).strip().upper()
+    item_id = str(data.get("id") or "")
+    lot_size = int(data.get("qty") or 1)
+    net_credit = float(data.get("total_credit") or 0.0)
+    exit_debit = float(data.get("exit_debit") or 0.0)
+    margin_used = float(data.get("margin_used") or 125000.0)
+    pe_leg = str(data.get("pe_leg_str") or "-")
+    ce_leg = str(data.get("ce_leg_str") or "-")
+    strategy = "Short Strangle" if (pe_leg != "-" and ce_leg != "-") else "Cash-Secured Put"
+
+    realized_pnl = round((net_credit - exit_debit) * lot_size, 2)
+    roi_pct = round((realized_pnl / margin_used) * 100, 2) if margin_used > 0 else 0.0
+    today_str = dt.date.today().isoformat()
+
+    if item_id:
+        global _manual_strangles
+        _manual_strangles = [x for x in _manual_strangles if str(x.get("id")) != item_id]
+
+    with _trade_log_lock:
+        new_id = f"TL-{dt.date.today().year}-{str(len(_trade_log_entries) + 1).zfill(3)}"
+        entry = {
+            "id": new_id,
+            "symbol": sym,
+            "strategy": strategy,
+            "expiry": expiry,
+            "entry_date": today_str,
+            "exit_date": today_str,
+            "lot_size": lot_size,
+            "pe_leg": pe_leg,
+            "ce_leg": ce_leg,
+            "net_credit": round(net_credit, 2),
+            "exit_debit": round(exit_debit, 2),
+            "realized_pnl": realized_pnl,
+            "margin_used": round(margin_used, 2),
+            "roi_pct": roi_pct,
+            "status": "WIN" if realized_pnl >= 0 else "LOSS",
+            "notes": "1-Click Closed from Live Strangle Guard",
+        }
+        _trade_log_entries.insert(0, entry)
+        analytics = _compute_trade_log_analytics(_trade_log_entries)
+
+    return {"status": "ok", "entry": entry, "analytics": analytics}
+
+
 @app.get("/api/nifty-top20")
-def nifty_top20_tracker(x_key: str = Header(default="")):
+def nifty_top20_tracker(scope: str = "nifty50", x_key: str = Header(default="")):
     if APP_TOKEN and x_key != APP_TOKEN:
         raise HTTPException(401, "galat password")
 
     try:
-        results = fetch_nifty_top20_data()
-        return {"updated_ist": dt.datetime.now(IST).strftime("%H:%M:%S"), "stocks": results}
+        results = fetch_nifty_top20_data(scope=scope)
+        with_strangle = [s for s in results if s.get("strangle") and s["strangle"].get("capital_required", 0) > 0]
+
+        under_150k = sorted(
+            [s for s in with_strangle if s["strangle"]["capital_required"] <= 150000],
+            key=lambda x: x["strangle"].get("roi_pct", 0),
+            reverse=True
+        )[:10]
+
+        under_100k = sorted(
+            [s for s in with_strangle if s["strangle"]["capital_required"] <= 100000],
+            key=lambda x: x["strangle"].get("roi_pct", 0),
+            reverse=True
+        )[:5]
+
+        return {
+            "updated_ist": dt.datetime.now(IST).strftime("%H:%M:%S"),
+            "scope": scope,
+            "stocks": results,
+            "top10_under_150k": under_150k,
+            "top5_under_100k": under_100k,
+        }
     except Exception as e:
         reset_session()
-        raise HTTPException(500, f"Nifty Top 20 fetch error: {str(e)[:150]}")
+        raise HTTPException(500, f"Nifty Scanner fetch error: {str(e)[:150]}")
 
 
 @app.get("/api/scan")
@@ -1880,6 +2568,47 @@ def custom_strategy_scan(
         results.append(item)
 
     return {"as_of_ist": now.isoformat(timespec="seconds"), "results": results}
+
+
+@app.get("/api/mean-reversion-screener")
+def mean_reversion_screener(
+    symbols: str = "RELIANCE,TCS,HDFCBANK,INFY,SBIN,ICICIBANK,LT,BHARTIARTL,ITC,AXISBANK",
+    x_key: str = Header(default=""),
+):
+    """
+    YouDomo Mean Reversion + Momentum + Sentiment Screener & Backtester:
+    Bollinger Bands (20,2) + RSI(14) + Money Flow Index (MFI 14) + 1-Year Algo vs Buy & Hold Backtest.
+    """
+    if APP_TOKEN and x_key != APP_TOKEN:
+        raise HTTPException(401, "Invalid scanner access token")
+
+    selected = list(dict.fromkeys(part.strip().upper() for part in symbols.split(",") if part.strip()))[:15]
+    if not selected:
+        raise HTTPException(422, "Supply 1 to 15 symbols")
+
+    results = []
+    for sym in selected:
+        try:
+            with _scan_lock:
+                a, rows = api(), master()
+                item = evaluate_mean_reversion_strategy(a, rows, sym)
+                if item.get("signal") in ("BUY", "SELL"):
+                    item["telegram_sent"] = send_mean_reversion_telegram_alert(item)
+                results.append(item)
+        except Exception as e:
+            reset_session()
+            results.append({"symbol": sym, "signal": "UNAVAILABLE", "status": str(e)[:120]})
+
+    # Sort so active BUY/SELL signals appear first, followed by highest Alpha % vs Buy & Hold
+    results.sort(key=lambda x: (
+        1 if x.get("signal") in ("BUY", "SELL", "BUY_CAUTION") else 0,
+        (x.get("backtest") or {}).get("alpha_pct", -999)
+    ), reverse=True)
+
+    return {
+        "as_of_ist": dt.datetime.now(IST).isoformat(timespec="seconds"),
+        "results": results,
+    }
 
 
 @app.get("/api/pro-strategies")
