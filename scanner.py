@@ -41,6 +41,213 @@ MIN_OI, MIN_VOL = 1000, 100
 SL_MULTIPLE = 2.0
 EVENTS = {}
 
+
+import sqlite3, secrets, hmac, hashlib
+
+RAZORPAY_KEY_ID = os.getenv("RAZORPAY_KEY_ID", "")
+RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "")
+UPI_ID = os.getenv("UPI_ID", "yourname@okaxis")
+
+SUBSCRIPTION_PLANS = {
+    "WEEKLY": {
+        "code": "WEEKLY",
+        "label": "1 Week Starter (7 Days)",
+        "short_label": "Weekly (7d)",
+        "price_inr": 500,
+        "days": 7,
+        "badge": "TRIAL / 7 DAYS"
+    },
+    "MONTHLY": {
+        "code": "MONTHLY",
+        "label": "1 Month Pro (30 Days)",
+        "short_label": "Monthly (30d)",
+        "price_inr": 2000,
+        "days": 30,
+        "badge": "POPULAR"
+    },
+    "HALF_YEAR": {
+        "code": "HALF_YEAR",
+        "label": "6 Months Pro (180 Days)",
+        "short_label": "6 Months (180d)",
+        "price_inr": 5000,
+        "days": 180,
+        "badge": "SAVE ₹7,000"
+    },
+    "YEARLY": {
+        "code": "YEARLY",
+        "label": "1 Year VIP (365 Days)",
+        "short_label": "Yearly (365d)",
+        "price_inr": 9000,
+        "days": 365,
+        "badge": "BEST VALUE • SAVE ₹15,000"
+    }
+}
+
+
+def _resolve_plan(plan_code: str):
+    code = (plan_code or "MONTHLY").strip().upper()
+    return SUBSCRIPTION_PLANS.get(code, SUBSCRIPTION_PLANS["MONTHLY"])
+
+
+SUB_PRICE_INR = int(os.getenv("SUB_PRICE_INR", "2000"))
+SUB_VALIDITY_DAYS = int(os.getenv("SUB_VALIDITY_DAYS", "30"))
+SUB_DB_PATH = os.getenv("SUB_DB_PATH", os.path.join(os.path.dirname(__file__), "subscriptions.db"))
+
+_sub_db_lock = threading.Lock()
+
+
+def _init_sub_db():
+    with _sub_db_lock:
+        conn = sqlite3.connect(SUB_DB_PATH)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS subscribers (
+                license_key TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                phone TEXT,
+                email TEXT,
+                plan_name TEXT DEFAULT 'Pro Monthly (₹2,000)',
+                amount_paid REAL DEFAULT 2000.0,
+                payment_ref TEXT,
+                status TEXT DEFAULT 'ACTIVE',
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                last_used_at TEXT
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS payment_requests (
+                req_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                phone TEXT NOT NULL,
+                utr_number TEXT NOT NULL,
+                plan_code TEXT DEFAULT 'MONTHLY',
+                amount REAL DEFAULT 2000.0,
+                status TEXT DEFAULT 'PENDING',
+                license_key TEXT,
+                created_at TEXT NOT NULL
+            )
+        """)
+        try:
+            conn.execute("ALTER TABLE payment_requests ADD COLUMN plan_code TEXT DEFAULT 'MONTHLY'")
+        except Exception:
+            pass
+        conn.commit()
+        conn.close()
+
+
+_init_sub_db()
+
+
+def _generate_license_key():
+    part1 = secrets.token_hex(2).upper()
+    part2 = secrets.token_hex(2).upper()
+    part3 = secrets.token_hex(2).upper()
+    return f"ALPHA-{part1}-{part2}-{part3}"
+
+
+def _create_subscriber_record(name, phone="", email="", amount=2000.0, payment_ref="MANUAL", days=30, plan_name=""):
+    now_ist = dt.datetime.now(IST)
+    exp_ist = now_ist + dt.timedelta(days=days)
+    lic_key = _generate_license_key()
+    resolved_plan_name = plan_name.strip() or f"{days}d Plan (₹{int(amount)})"
+    with _sub_db_lock:
+        conn = sqlite3.connect(SUB_DB_PATH)
+        conn.execute(
+            """INSERT INTO subscribers
+               (license_key, name, phone, email, plan_name, amount_paid, payment_ref, status, created_at, expires_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)""",
+            (
+                lic_key,
+                name.strip() or "Subscriber",
+                phone.strip(),
+                email.strip(),
+                resolved_plan_name,
+                float(amount),
+                payment_ref.strip(),
+                now_ist.isoformat(timespec="seconds"),
+                exp_ist.isoformat(timespec="seconds"),
+            )
+        )
+        conn.commit()
+        conn.close()
+    return {
+        "license_key": lic_key,
+        "name": name.strip() or "Subscriber",
+        "phone": phone.strip(),
+        "email": email.strip(),
+        "amount_paid": float(amount),
+        "payment_ref": payment_ref.strip(),
+        "status": "ACTIVE",
+        "created_at": now_ist.strftime("%Y-%m-%d %H:%M"),
+        "expires_at": exp_ist.strftime("%Y-%m-%d %H:%M"),
+        "days_left": days,
+    }
+
+
+def _verify_access(x_key: str, admin_only: bool = False):
+    """
+    Validates either:
+    1) Master Admin APP_TOKEN (full access including Admin Panel), OR
+    2) An active, unexpired Subscriber License Key (`ALPHA-...`) for scanner endpoints.
+    """
+    token = (x_key or "").strip()
+    if APP_TOKEN and token == APP_TOKEN:
+        return {"role": "ADMIN", "name": "Owner (Admin)", "days_left": 9999}
+
+    if admin_only:
+        raise HTTPException(401, "Admin password required")
+
+    if not APP_TOKEN and not token:
+        return {"role": "ADMIN", "name": "Owner", "days_left": 9999}
+
+    if not token:
+        raise HTTPException(401, "Subscription License Key ya Password darj karein")
+
+    with _sub_db_lock:
+        conn = sqlite3.connect(SUB_DB_PATH)
+        cur = conn.execute(
+            "SELECT name, phone, status, expires_at FROM subscribers WHERE license_key = ?",
+            (token.upper(),)
+        )
+        row = cur.fetchone()
+        if not row:
+            conn.close()
+            raise HTTPException(401, "Invalid License Key! Kripya sahi key daalein ya ₹2,000/month plan subscribe karein.")
+
+        name, phone, status, expires_at_str = row
+        now_ist = dt.datetime.now(IST)
+        exp_dt = dt.datetime.fromisoformat(expires_at_str)
+        if exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=IST)
+
+        if status != "ACTIVE":
+            conn.close()
+            raise HTTPException(403, "Aapka subscription suspend/inactive hai. Admin se sampark karein.")
+
+        if now_ist > exp_dt:
+            conn.execute("UPDATE subscribers SET status = 'EXPIRED' WHERE license_key = ?", (token.upper(),))
+            conn.commit()
+            conn.close()
+            raise HTTPException(403, "Aapka 30-din ka subscription expire ho gaya hai! Kripya ₹2,000 se renew karein.")
+
+        days_left = max(1, (exp_dt - now_ist).days)
+        conn.execute(
+            "UPDATE subscribers SET last_used_at = ? WHERE license_key = ?",
+            (now_ist.isoformat(timespec="seconds"), token.upper())
+        )
+        conn.commit()
+        conn.close()
+
+    return {
+        "role": "SUBSCRIBER",
+        "license_key": token.upper(),
+        "name": name,
+        "phone": phone,
+        "expires_at": exp_dt.strftime("%d %b %Y"),
+        "days_left": days_left,
+    }
+
+
 MASTER_URL = "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json"
 INDEX_TOKENS = {"NIFTY": "99926000", "BANKNIFTY": "99926009"}
 
@@ -2160,10 +2367,225 @@ def health():
     }
 
 
+
+@app.get("/api/subscription/config")
+def subscription_public_config():
+    """Public pricing & multi-plan config for the Subscription Modal."""
+    return {
+        "plans": list(SUBSCRIPTION_PLANS.values()),
+        "default_plan": "MONTHLY",
+        "razorpay_enabled": bool(RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET),
+        "razorpay_key_id": RAZORPAY_KEY_ID,
+        "upi_id": UPI_ID,
+    }
+
+
+@app.get("/api/subscription/status")
+def check_subscription_status(x_key: str = Header(default="")):
+    info = _verify_access(x_key)
+    return {"status": "active", **info}
+
+
+@app.post("/api/subscription/create-razorpay-order")
+def create_razorpay_order(data: dict):
+    """Creates a Razorpay Order for the chosen plan (₹500 / ₹2,000 / ₹5,000 / ₹9,000)."""
+    if not RAZORPAY_KEY_ID or not RAZORPAY_KEY_SECRET:
+        raise HTTPException(400, "Razorpay keys configured nahi hain. UPI QR/UTR method use karein.")
+
+    plan = _resolve_plan(data.get("plan_code"))
+    name = str(data.get("name", "")).strip() or "Subscriber"
+    phone = str(data.get("phone", "")).strip()
+    email = str(data.get("email", "")).strip()
+
+    try:
+        resp = requests.post(
+            "https://api.razorpay.com/v1/orders",
+            auth=(RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET),
+            json={
+                "amount": plan["price_inr"] * 100,
+                "currency": "INR",
+                "receipt": f"alpha_{plan['code'].lower()}_{int(time.time())}",
+                "notes": {"name": name, "phone": phone, "email": email, "plan_code": plan["code"]},
+            },
+            timeout=10,
+        )
+        body = resp.json()
+        if resp.status_code not in (200, 201):
+            raise HTTPException(500, body.get("error", {}).get("description", "Razorpay order failed"))
+        return {
+            "order_id": body["id"],
+            "amount": body["amount"],
+            "currency": "INR",
+            "key_id": RAZORPAY_KEY_ID,
+            "plan": plan,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, f"Razorpay error: {str(e)[:120]}")
+
+
+@app.post("/api/subscription/verify-razorpay")
+def verify_razorpay_payment(data: dict):
+    """Verifies Razorpay signature and immediately issues an active License Key for the chosen plan."""
+    if not RAZORPAY_KEY_SECRET:
+        raise HTTPException(400, "Razorpay secret missing")
+
+    order_id = str(data.get("razorpay_order_id", ""))
+    payment_id = str(data.get("razorpay_payment_id", ""))
+    signature = str(data.get("razorpay_signature", ""))
+    name = str(data.get("name", "Subscriber"))
+    phone = str(data.get("phone", ""))
+    email = str(data.get("email", ""))
+    plan = _resolve_plan(data.get("plan_code"))
+
+    expected = hmac.new(
+        RAZORPAY_KEY_SECRET.encode("utf-8"),
+        f"{order_id}|{payment_id}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+    if not hmac.compare_digest(expected, signature):
+        raise HTTPException(400, "Payment signature verification failed!")
+
+    sub = _create_subscriber_record(
+        name=name,
+        phone=phone,
+        email=email,
+        amount=plan["price_inr"],
+        payment_ref=payment_id,
+        days=plan["days"],
+        plan_name=plan["label"],
+    )
+    send_telegram_raw(
+        f"💰 *NEW SUBSCRIPTION ({plan['label']} — ₹{plan['price_inr']})*\n"
+        f"👤 Name: `{sub['name']}` | Phone: `{sub['phone']}`\n"
+        f"🔑 Key: `{sub['license_key']}`\n"
+        f"🧾 Payment ID: `{payment_id}`"
+    )
+    return {"status": "ok", "subscription": sub}
+
+
+@app.post("/api/subscription/submit-upi")
+def submit_upi_payment_request(data: dict):
+    """Allows a subscriber who paid via UPI/GPay/PhonePe to submit UTR for the selected plan."""
+    name = str(data.get("name", "")).strip()
+    phone = str(data.get("phone", "")).strip()
+    utr = str(data.get("utr", "")).strip()
+    plan = _resolve_plan(data.get("plan_code"))
+    if not name or not phone or len(utr) < 6:
+        raise HTTPException(422, "Name, Mobile Number aur 12-digit UPI UTR Number zaroori hai")
+
+    req_id = f"REQ-{int(time.time())}"
+    now_str = dt.datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+    with _sub_db_lock:
+        conn = sqlite3.connect(SUB_DB_PATH)
+        conn.execute(
+            "INSERT INTO payment_requests (req_id, name, phone, utr_number, plan_code, amount, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?)",
+            (req_id, name, phone, utr, plan["code"], plan["price_inr"], now_str)
+        )
+        conn.commit()
+        conn.close()
+
+    send_telegram_raw(
+        f"🔔 *NEW UPI PAYMENT ({plan['label']} — ₹{plan['price_inr']})*\n"
+        f"👤 Name: `{name}` | Phone: `{phone}`\n"
+        f"🧾 UTR: `{utr}`\n"
+        f"✅ Admin Panel mein jaakar 1-Click Approve karein!"
+    )
+    return {"status": "ok", "req_id": req_id, "message": f"₹{plan['price_inr']} ({plan['short_label']}) ka UTR submit ho gaya! Admin approve karte hi aapko License Key mil jayegi."}
+
+
+@app.get("/api/admin/subscribers")
+def admin_list_subscribers(x_key: str = Header(default="")):
+    _verify_access(x_key, admin_only=True)
+    with _sub_db_lock:
+        conn = sqlite3.connect(SUB_DB_PATH)
+        subs = [
+            {
+                "license_key": r[0], "name": r[1], "phone": r[2], "email": r[3],
+                "plan_name": r[4], "amount_paid": r[5], "payment_ref": r[6],
+                "status": r[7], "created_at": r[8], "expires_at": r[9], "last_used_at": r[10]
+            }
+            for r in conn.execute("SELECT * FROM subscribers ORDER BY created_at DESC").fetchall()
+        ]
+        reqs = [
+            {
+                "req_id": r[0], "name": r[1], "phone": r[2], "utr_number": r[3],
+                "plan_code": r[4] or "MONTHLY", "amount": r[5], "status": r[6],
+                "license_key": r[7], "created_at": r[8]
+            }
+            for r in conn.execute("SELECT req_id, name, phone, utr_number, plan_code, amount, status, license_key, created_at FROM payment_requests ORDER BY created_at DESC LIMIT 30").fetchall()
+        ]
+        conn.close()
+
+    active_count = sum(1 for s in subs if s["status"] == "ACTIVE")
+    total_revenue = sum(float(s["amount_paid"] or 0) for s in subs)
+    return {
+        "subscribers": subs,
+        "payment_requests": reqs,
+        "plans": list(SUBSCRIPTION_PLANS.values()),
+        "stats": {
+            "total_subscribers": len(subs),
+            "active_subscribers": active_count,
+            "mrr_inr": active_count * SUB_PRICE_INR,
+            "total_revenue_inr": total_revenue,
+        }
+    }
+
+
+@app.post("/api/admin/create-key")
+def admin_create_subscriber_key(data: dict, x_key: str = Header(default="")):
+    _verify_access(x_key, admin_only=True)
+    name = str(data.get("name", "Subscriber")).strip()
+    phone = str(data.get("phone", "")).strip()
+    email = str(data.get("email", "")).strip()
+    plan = _resolve_plan(data.get("plan_code"))
+    days = int(data.get("days") or plan["days"])
+    amount = float(data.get("amount") or plan["price_inr"])
+    ref = str(data.get("payment_ref") or "UPI/MANUAL").strip()
+    req_id = str(data.get("req_id") or "").strip()
+
+    sub = _create_subscriber_record(
+        name=name, phone=phone, email=email, amount=amount, payment_ref=ref, days=days, plan_name=plan["label"]
+    )
+
+    if req_id:
+        with _sub_db_lock:
+            conn = sqlite3.connect(SUB_DB_PATH)
+            conn.execute(
+                "UPDATE payment_requests SET status = 'APPROVED', license_key = ? WHERE req_id = ?",
+                (sub["license_key"], req_id)
+            )
+            conn.commit()
+            conn.close()
+
+    return {"status": "ok", "subscription": sub}
+
+
+@app.post("/api/admin/toggle-key")
+def admin_toggle_subscriber_key(data: dict, x_key: str = Header(default="")):
+    _verify_access(x_key, admin_only=True)
+    lic_key = str(data.get("license_key", "")).strip().upper()
+    action = str(data.get("action", "SUSPEND")).strip().upper()
+    extend_days = int(data.get("days") or 30)
+    with _sub_db_lock:
+        conn = sqlite3.connect(SUB_DB_PATH)
+        if action == "EXTEND":
+            new_exp = (dt.datetime.now(IST) + dt.timedelta(days=extend_days)).isoformat(timespec="seconds")
+            conn.execute("UPDATE subscribers SET status = 'ACTIVE', expires_at = ? WHERE license_key = ?", (new_exp, lic_key))
+        elif action == "ACTIVATE":
+            conn.execute("UPDATE subscribers SET status = 'ACTIVE' WHERE license_key = ?", (lic_key,))
+        else:
+            conn.execute("UPDATE subscribers SET status = 'SUSPENDED' WHERE license_key = ?", (lic_key,))
+        conn.commit()
+        conn.close()
+    return {"status": "ok"}
+
+
 @app.get("/api/test-ai-alert")
 def test_ai_alert(symbol: str = "CRUDEOIL", x_key: str = Header(default="")):
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "galat password")
+    _verify_access(x_key)
 
     sym = symbol.strip().upper() or "CRUDEOIL"
     exch = "MCX" if sym in ("CRUDEOIL", "NATURALGAS", "GOLD", "GOLDM", "SILVER", "SILVERM", "COPPER", "ZINC") else "NSE"
@@ -2207,8 +2629,7 @@ def test_ai_alert(symbol: str = "CRUDEOIL", x_key: str = Header(default="")):
 
 @app.get("/api/test-morning-brief")
 def test_morning_brief(x_key: str = Header(default="")):
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "galat password")
+    _verify_access(x_key)
     try:
         res = generate_and_send_morning_brief()
         return {"status": "ok", **res}
@@ -2219,8 +2640,7 @@ def test_morning_brief(x_key: str = Header(default="")):
 
 @app.post("/api/live-strangles/add")
 def add_manual_strangle(data: dict, x_key: str = Header(default="")):
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "galat password")
+    _verify_access(x_key)
     sym = str(data.get("symbol", "")).strip().upper()
     expiry = str(data.get("expiry", "")).strip().upper()
     pe_strike = float(data.get("pe_strike") or 0)
@@ -2246,8 +2666,7 @@ def add_manual_strangle(data: dict, x_key: str = Header(default="")):
 
 @app.post("/api/live-strangles/remove")
 def remove_manual_strangle(data: dict, x_key: str = Header(default="")):
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "galat password")
+    _verify_access(x_key)
     item_id = str(data.get("id", ""))
     global _manual_strangles
     _manual_strangles = [x for x in _manual_strangles if x["id"] != item_id]
@@ -2256,8 +2675,7 @@ def remove_manual_strangle(data: dict, x_key: str = Header(default="")):
 
 @app.api_route("/api/live-strangles", methods=["GET", "POST"])
 def live_strangles_tracker(payload: dict = None, x_key: str = Header(default="")):
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "galat password")
+    _verify_access(x_key)
     try:
         global _manual_strangles
         if payload and isinstance(payload, dict) and "manual_list" in payload:
@@ -2282,8 +2700,7 @@ def live_strangles_tracker(payload: dict = None, x_key: str = Header(default="")
 
 @app.api_route("/api/trade-log", methods=["GET", "POST"])
 def get_trade_log(payload: dict = None, x_key: str = Header(default="")):
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "Invalid scanner access token")
+    _verify_access(x_key)
     with _trade_log_lock:
         if payload and isinstance(payload, dict) and "client_entries" in payload:
             client_list = payload.get("client_entries") or []
@@ -2297,8 +2714,7 @@ def get_trade_log(payload: dict = None, x_key: str = Header(default="")):
 
 @app.post("/api/trade-log/add")
 def add_trade_log_entry(data: dict, x_key: str = Header(default="")):
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "Invalid scanner access token")
+    _verify_access(x_key)
     sym = str(data.get("symbol", "")).strip().upper()
     strategy = str(data.get("strategy", "Short Strangle")).strip()
     if not sym:
@@ -2341,8 +2757,7 @@ def add_trade_log_entry(data: dict, x_key: str = Header(default="")):
 @app.post("/api/live-strangles/close-to-log")
 def close_strangle_to_trade_log(data: dict, x_key: str = Header(default="")):
     """1-Click Close & Move Position: Closes a Live Strangle Guard position and records it in Trade_Log."""
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "Invalid scanner access token")
+    _verify_access(x_key)
 
     sym = str(data.get("symbol", "")).strip().upper()
     expiry = str(data.get("expiry", "")).strip().upper()
@@ -2391,8 +2806,7 @@ def close_strangle_to_trade_log(data: dict, x_key: str = Header(default="")):
 
 @app.get("/api/nifty-top20")
 def nifty_top20_tracker(scope: str = "nifty50", x_key: str = Header(default="")):
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "galat password")
+    _verify_access(x_key)
 
     try:
         results = fetch_nifty_top20_data(scope=scope)
@@ -2424,8 +2838,7 @@ def nifty_top20_tracker(scope: str = "nifty50", x_key: str = Header(default=""))
 
 @app.get("/api/scan")
 def scan(symbols: str = "NIFTY,BANKNIFTY", min_days: int = 3, x_key: str = Header(default="")):
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "galat password")
+    _verify_access(x_key)
     out = []
     for sym in [s.strip().upper() for s in symbols.split(",") if s.strip()][:10]:
         try:
@@ -2444,10 +2857,7 @@ def stock_signals(
     report_days: int = 0,
     x_key: str = Header(default=""),
 ):
-    if not APP_TOKEN:
-        raise HTTPException(503, "Scanner access token is not configured")
-    if x_key != APP_TOKEN:
-        raise HTTPException(401, "Invalid scanner access token")
+    _verify_access(x_key)
 
     selected = list(dict.fromkeys(part.strip().upper() for part in symbols.split(",") if part.strip()))
     if not 1 <= len(selected) <= 10 or any(len(sym) > 30 for sym in selected):
@@ -2516,8 +2926,7 @@ def custom_strategy_scan(
     first_only: bool = False,
     x_key: str = Header(default=""),
 ):
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "Invalid scanner access token")
+    _verify_access(x_key)
 
     selected = list(dict.fromkeys(part.strip().upper() for part in symbols.split(",") if part.strip()))
     if not 1 <= len(selected) <= 15:
@@ -2579,8 +2988,7 @@ def mean_reversion_screener(
     YouDomo Mean Reversion + Momentum + Sentiment Screener & Backtester:
     Bollinger Bands (20,2) + RSI(14) + Money Flow Index (MFI 14) + 1-Year Algo vs Buy & Hold Backtest.
     """
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "Invalid scanner access token")
+    _verify_access(x_key)
 
     selected = list(dict.fromkeys(part.strip().upper() for part in symbols.split(",") if part.strip()))[:15]
     if not selected:
@@ -2616,8 +3024,7 @@ def pro_strategies_scan(
     symbols: str = "RELIANCE,SBIN,INFY,HDFCBANK,TCS,ICICIBANK,LT,CRUDEOIL,GOLDM",
     x_key: str = Header(default=""),
 ):
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "Invalid scanner access token")
+    _verify_access(x_key)
 
     selected = list(dict.fromkeys(part.strip().upper() for part in symbols.split(",") if part.strip()))
     if not 1 <= len(selected) <= 15:
@@ -2693,8 +3100,7 @@ def pro_strategies_scan(
 @app.get("/api/order-flow")
 def live_order_flow(symbols: str = "RELIANCE,SBIN,HDFCBANK,CRUDEOIL,NATURALGAS", x_key: str = Header(default="")):
     """Angel One FULL Market Depth से लाइव Buy vs Sell Order Flow, Bid/Ask Imbalance और Tick Delta निकालें।"""
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "Invalid scanner access token")
+    _verify_access(x_key)
 
     selected = list(dict.fromkeys(part.strip().upper() for part in symbols.split(",") if part.strip()))[:10]
     if not selected:
@@ -2863,8 +3269,7 @@ def _auto_run():
 
 @app.get("/api/auto")
 def auto(refresh: bool = False, x_key: str = Header(default="")):
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "galat password")
+    _verify_access(x_key)
     with _auto_lock:
         old = _auto["ts"] is None or time.time() - _auto["ts"] > 900
         if not _auto["running"] and (refresh or old):
@@ -2876,8 +3281,7 @@ def auto(refresh: bool = False, x_key: str = Header(default="")):
 # ---- Bot API Endpoints ----
 @app.get("/api/bot/status")
 def bot_status(x_key: str = Header(default="")):
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "galat password")
+    _verify_access(x_key)
     with _bot_lock:
         return _bot_state
 
@@ -2894,8 +3298,7 @@ class BotSettings(BaseModel):
 
 @app.post("/api/bot/settings")
 def update_bot_settings(s: BotSettings, x_key: str = Header(default="")):
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "galat password")
+    _verify_access(x_key)
     with _bot_lock:
         if _bot_state["kill_switch_triggered"] and s.enabled:
             raise HTTPException(400, "Kill switch active! Pehle override karein.")
@@ -2912,8 +3315,7 @@ def update_bot_settings(s: BotSettings, x_key: str = Header(default="")):
 
 @app.post("/api/bot/reset_kill_switch")
 def reset_kill_switch(x_key: str = Header(default="")):
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "galat password")
+    _verify_access(x_key)
     with _bot_lock:
         _bot_state["kill_switch_triggered"] = False
         log_bot("🔓 Kill Switch manually overridden by user.")
@@ -2922,8 +3324,7 @@ def reset_kill_switch(x_key: str = Header(default="")):
 
 @app.post("/api/bot/execute")
 def execute_trade_pick(pick: dict, x_key: str = Header(default="")):
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "galat password")
+    _verify_access(x_key)
     with _bot_lock:
         if _bot_state["kill_switch_triggered"]:
             return {"status": "error", "message": "Kill Switch active hai! Pehle Force Override karein."}
@@ -2951,8 +3352,7 @@ def execute_trade_pick(pick: dict, x_key: str = Header(default="")):
 
 @app.post("/api/bot/close")
 def close_trade_manual(x_key: str = Header(default="")):
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(401, "galat password")
+    _verify_access(x_key)
     _close_active_trade(reason="MANUAL_SQUARE_OFF")
     return {"status": "success"}
 
@@ -2960,8 +3360,7 @@ def close_trade_manual(x_key: str = Header(default="")):
 # ---- Automated Historical Backtest Endpoint ----
 @app.post("/api/backtest")
 def calculate_pnl(data: dict, x_key: str = Header(default="")):
-    if APP_TOKEN and x_key != APP_TOKEN:
-        raise HTTPException(status_code=401, detail="Unauthorized")
+    _verify_access(x_key)
 
     symbol = str(data.get("symbol", "NIFTY")).strip().upper()
     strike = float(data.get("strike", 0))
