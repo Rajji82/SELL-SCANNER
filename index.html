@@ -59,7 +59,7 @@ header {
 .market-status { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mute); font-family: var(--font-mono); }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
 
-.container { max-width: 1200px; margin: 0 auto; padding: 16px; }
+.container { max-width: 1380px; margin: 0 auto; padding: 16px; }
 
 /* KPI Grid */
 .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 20px; }
@@ -71,62 +71,136 @@ header {
 .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--mute); font-weight: 600; margin-bottom: 4px; }
 .kpi-val { font-size: 20px; font-weight: 800; font-family: var(--font-mono); display: flex; align-items: baseline; gap: 6px; }
 
-/* Tabs */
-.tab-bar { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin-bottom: 20px; overflow-x: auto; }
-.tab-btn {
-  background: transparent; border: none; color: var(--mute); font-family: var(--font-sans);
-  padding: 10px 16px; font-size: 13px; font-weight: 600; cursor: pointer; position: relative; white-space: nowrap;
+/* Workspace Layout: Vertical Sidebar Tabs on Desktop + Vertical Stacked on Mobile */
+.workspace-shell {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
 }
-.tab-btn:hover { color: var(--ink); }
-.tab-btn.active { color: var(--ink); }
+.tab-sidebar-wrap {
+  width: 245px;
+  flex-shrink: 0;
+  position: sticky;
+  top: 72px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.25);
+}
+.tab-sidebar-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 2px 4px 10px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--mute);
+}
+.tab-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-bottom: none;
+  margin-bottom: 0;
+}
+.tab-btn {
+  width: 100%;
+  background: var(--card);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: var(--mute);
+  font-family: var(--font-sans);
+  padding: 10px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  position: relative;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  transition: all 0.15s ease;
+}
+.tab-btn:hover {
+  color: var(--ink);
+  border-color: var(--border-light);
+  background: #1d273b;
+}
+.tab-btn::after {
+  content: '›';
+  font-size: 15px;
+  color: var(--mute);
+  opacity: 0.7;
+}
+.tab-btn.active {
+  color: var(--ink);
+  background: linear-gradient(135deg, rgba(56, 97, 251, 0.22), rgba(56, 97, 251, 0.08));
+  border-color: var(--accent);
+  box-shadow: 0 2px 10px rgba(56, 97, 251, 0.18);
+}
 .tab-btn.active::after {
-  content: ''; position: absolute; bottom: -1px; left: 0; right: 0; height: 2px;
-  background: var(--accent); box-shadow: 0 -2px 8px var(--accent);
+  content: '●';
+  font-size: 10px;
+  color: var(--ok);
+  opacity: 1;
+}
+.tab-content-area {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
-/* Mobile Responsive Vertical Tabs (<= 768px) */
-@media (max-width: 768px) {
-  .tab-bar {
+/* Optional Horizontal Top-Bar Mode (if toggled by user) */
+.workspace-shell.horizontal-mode {
+  flex-direction: column;
+}
+.workspace-shell.horizontal-mode .tab-sidebar-wrap {
+  width: 100%;
+  position: static;
+  padding: 10px 12px;
+}
+.workspace-shell.horizontal-mode .tab-bar {
+  flex-direction: row;
+  overflow-x: auto;
+}
+.workspace-shell.horizontal-mode .tab-btn {
+  width: auto;
+  white-space: nowrap;
+}
+.workspace-shell.horizontal-mode .tab-btn::after {
+  display: none;
+}
+
+/* Mobile Responsive Vertical Tabs (<= 900px) */
+@media (max-width: 900px) {
+  .workspace-shell,
+  .workspace-shell.horizontal-mode {
+    flex-direction: column;
+  }
+  .tab-sidebar-wrap,
+  .workspace-shell.horizontal-mode .tab-sidebar-wrap {
+    width: 100%;
+    position: static;
+  }
+  .workspace-shell.horizontal-mode .tab-bar {
     flex-direction: column;
     overflow-x: visible;
-    border-bottom: none;
-    gap: 8px;
-    background: var(--panel);
-    padding: 10px;
-    border-radius: 12px;
-    border: 1px solid var(--border);
+  }
+  .workspace-shell.horizontal-mode .tab-btn {
+    width: 100%;
+    white-space: normal;
+  }
+  .workspace-shell.horizontal-mode .tab-btn::after {
+    display: inline;
   }
   .tab-btn {
-    width: 100%;
-    text-align: left;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
     padding: 12px 14px;
-    border-radius: 8px;
-    background: var(--card);
-    border: 1px solid var(--border);
-    white-space: normal;
     font-size: 13.5px;
-  }
-  .tab-btn::after {
-    content: '›';
-    position: static;
-    height: auto;
-    background: transparent !important;
-    box-shadow: none !important;
-    font-size: 16px;
-    color: var(--mute);
-  }
-  .tab-btn.active {
-    background: rgba(56, 97, 251, 0.16);
-    border-color: var(--accent);
-    color: var(--ink);
-  }
-  .tab-btn.active::after {
-    content: '●';
-    font-size: 11px;
-    color: var(--ok);
   }
 }
 
@@ -389,7 +463,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
 
 
 <!-- SaaS Subscription & License Key Activation Modal (4 Plans: ₹500/wk, ₹2000/mo, ₹5000/6mo, ₹9000/yr) -->
-<div id="sub_modal" class="modal-overlay" style="display:none;">
+<div id="sub_modal" class="modal-overlay" style="display:none;z-index:10001;">
   <div class="modal-box" style="max-width:740px;background:linear-gradient(180deg, #131a29, #0e131f);border:1px solid rgba(56, 97, 251, 0.5);">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:14px;">
       <div>
@@ -613,20 +687,29 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     </div>
   </div>
 
-  <!-- Tabs Navigation -->
-  <div class="tab-bar">
-    <button class="tab-btn active" id="tab_scan" onclick="switchTab('scanner')">Live Opportunities &amp; Iron Condor</button>
-    <button class="tab-btn" id="tab_orderflow" onclick="switchTab('orderflow')">🌊 Live Order Flow</button>
-    <button class="tab-btn" id="tab_top20" onclick="switchTab('top20')">📊 NIFTY Top 20 Trend</button>
-    <button class="tab-btn" id="tab_signals" onclick="switchTab('signals')">⚡ Intraday (VWAP + ADX)</button>
-    <button class="tab-btn" id="tab_custom" onclick="switchTab('custom')">🎯 My 15m Strategy</button>
-    <button class="tab-btn" id="tab_inst_orb" onclick="switchTab('inst_orb')">🏛️ Institutional ORB &amp; Flow</button>
-    <button class="tab-btn" id="tab_pro" onclick="switchTab('pro')">🚀 Pro Setups (ORB + NR7 + 200EMA)</button>
-    <button class="tab-btn" id="tab_mr" onclick="switchTab('meanrev')">📉 Mean Reversion (BB + RSI + MFI)</button>
-    <button class="tab-btn" id="tab_tradelog" onclick="switchTab('tradelog')">📒 Trade Log &amp; Strategy P&amp;L</button>
-    <button class="tab-btn" id="tab_bt" onclick="switchTab('backtest')">Historical Backtester</button>
-    <button class="tab-btn" id="tab_admin" onclick="switchTab('admin')">👑 Subscribers &amp; Revenue</button>
-  </div>
+  <!-- Workspace Shell: Vertical Sidebar Tabs (Desktop & Mobile) -->
+  <div id="workspace_shell" class="workspace-shell">
+    <aside class="tab-sidebar-wrap">
+      <div class="tab-sidebar-head">
+        <span>🧭 Scanners &amp; Tools</span>
+        <button type="button" onclick="toggleTabLayout()" title="Switch Vertical / Horizontal Tabs" style="background:var(--card);border:1px solid var(--border-light);color:var(--ink);border-radius:6px;padding:2px 7px;font-size:10.5px;cursor:pointer;font-weight:700;" id="btn_layout_mode">⇄ Top Bar</button>
+      </div>
+      <div class="tab-bar">
+        <button class="tab-btn active" id="tab_scan" onclick="switchTab('scanner')">Live Opportunities &amp; Iron Condor</button>
+        <button class="tab-btn" id="tab_orderflow" onclick="switchTab('orderflow')">🌊 Live Order Flow</button>
+        <button class="tab-btn" id="tab_top20" onclick="switchTab('top20')">📊 NIFTY 50 Strangle &amp; Buy</button>
+        <button class="tab-btn" id="tab_signals" onclick="switchTab('signals')">⚡ Intraday (VWAP + ADX)</button>
+        <button class="tab-btn" id="tab_custom" onclick="switchTab('custom')">🎯 My 15m Strategy</button>
+        <button class="tab-btn" id="tab_inst_orb" onclick="switchTab('inst_orb')">🏛️ Institutional ORB &amp; Flow</button>
+        <button class="tab-btn" id="tab_pro" onclick="switchTab('pro')">🚀 Pro Setups (ORB + NR7)</button>
+        <button class="tab-btn" id="tab_mr" onclick="switchTab('meanrev')">📉 Mean Reversion (BB+MFI)</button>
+        <button class="tab-btn" id="tab_tradelog" onclick="switchTab('tradelog')">📒 Trade Log &amp; P&amp;L</button>
+        <button class="tab-btn" id="tab_bt" onclick="switchTab('backtest')">Historical Backtester</button>
+        <button class="tab-btn" id="tab_admin" onclick="switchTab('admin')">👑 Subscribers &amp; Revenue</button>
+      </div>
+    </aside>
+
+    <main class="tab-content-area">
 
   <!-- TAB 1: SCANNER + AUTO IRON CONDOR BUILDER -->
   <div id="view_scanner">
@@ -1306,6 +1389,9 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     </div>
   </div>
 
+    </main>
+  </div>
+
   <!-- Legal Footer -->
   <div style="margin-top:40px;padding:16px 0;border-top:1px solid var(--border);font-size:11.5px;color:var(--mute);text-align:center;line-height:1.6;">
     <b>SEBI Statutory Regulatory Disclaimer:</b> This software is for technical analysis and workflow automation purposes only. The platform does not offer investment advisory or tips. F&O trading carries high capital risk.
@@ -1336,6 +1422,24 @@ $('chk_terms')?.addEventListener('change', function() {
 function acceptTerms() {
   localStorage.setItem("terms_ok", "true");
   $('terms_modal').style.display = "none";
+}
+
+
+function toggleTabLayout() {
+  const shell = $('workspace_shell');
+  const btn = $('btn_layout_mode');
+  if (!shell) return;
+  const isHoriz = shell.classList.toggle('horizontal-mode');
+  localStorage.setItem('alpha_tab_layout', isHoriz ? 'horizontal' : 'vertical');
+  if (btn) btn.textContent = isHoriz ? '⇅ Sidebar' : '⇄ Top Bar';
+}
+if (localStorage.getItem('alpha_tab_layout') === 'horizontal') {
+  setTimeout(() => {
+    const shell = $('workspace_shell');
+    const btn = $('btn_layout_mode');
+    if (shell) shell.classList.add('horizontal-mode');
+    if (btn) btn.textContent = '⇅ Sidebar';
+  }, 0);
 }
 
 function switchTab(t) {
@@ -3130,11 +3234,7 @@ async function triggerInstOrbAlert(type) {
       body: JSON.stringify({ type })
     });
     const d = await r.json();
-    alert((d.telegram_sent ? '✅ Telegram Alert Sent!
-
-' : 'ℹ️ Preview:
-
-') + d.preview);
+    alert((d.telegram_sent ? '✅ Telegram Alert Sent!\n\n' : 'ℹ️ Preview:\n\n') + d.preview);
   } catch (e) {
     alert('Alert failed');
   }
