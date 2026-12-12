@@ -7,6 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <title>AlphaOption Pro | Scanner & Auto-Trading Bot</title>
 <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
+<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
 <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -573,6 +574,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     <button class="tab-btn" id="tab_top20" onclick="switchTab('top20')">📊 NIFTY Top 20 Trend</button>
     <button class="tab-btn" id="tab_signals" onclick="switchTab('signals')">⚡ Intraday (VWAP + ADX)</button>
     <button class="tab-btn" id="tab_custom" onclick="switchTab('custom')">🎯 My 15m Strategy</button>
+    <button class="tab-btn" id="tab_inst_orb" onclick="switchTab('inst_orb')">🏛️ Institutional ORB &amp; Flow</button>
     <button class="tab-btn" id="tab_pro" onclick="switchTab('pro')">🚀 Pro Setups (ORB + NR7 + 200EMA)</button>
     <button class="tab-btn" id="tab_mr" onclick="switchTab('meanrev')">📉 Mean Reversion (BB + RSI + MFI)</button>
     <button class="tab-btn" id="tab_tradelog" onclick="switchTab('tradelog')">📒 Trade Log &amp; Strategy P&amp;L</button>
@@ -846,6 +848,79 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
       </table>
     </div>
     <div id="cust_chart_box" class="tv-frame-wrap" style="margin-top:16px;"></div>
+  </div>
+
+  <!-- TAB 5.5: INSTITUTIONAL ORB & MONEY FLOW SCANNER (LIVE ANGEL ONE SMARTAPI + LIGHTWEIGHT CHARTS) -->
+  <div id="view_inst_orb" style="display:none;">
+    <div class="toolbar" style="justify-content:space-between;align-items:center;">
+      <div>
+        <h3 style="font-size:15px;font-weight:800;">🏛️ Institutional 5m ORB, PD Breakout &amp; Money Flow Terminal</h3>
+        <p style="font-size:12px;color:var(--mute);">
+          Live Angel One SmartAPI 5-Min Candles + Futures OI Build-up + Quality Score (0–100) + Auto-Trailing SL &nbsp;|&nbsp;
+          <a href="/orb" target="_blank" style="color:var(--accent);font-weight:700;text-decoration:none;">↗ Open Fullscreen /orb Route</a>
+        </p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <select id="inst_orb_strat" onchange="loadInstOrbScanner()" style="width:auto;padding:7px 10px;font-size:12px;">
+          <option value="ALL">All Setups (5M ORB + PD + Swing)</option>
+          <option value="5M_ORB">5-Min ORB (09:15–09:20)</option>
+          <option value="PD_BREAK">Prev Day Breakout (PD_BREAK)</option>
+          <option value="SWING_1H">Swing 1-Hour (EMA + Breakout)</option>
+        </select>
+        <select id="inst_orb_min_score" onchange="loadInstOrbScanner()" style="width:auto;padding:7px 10px;font-size:12px;">
+          <option value="60">Score: 60+ (Qualified)</option>
+          <option value="75">Score: 75+ (Strong)</option>
+          <option value="90">Score: 90+ (PICK Only)</option>
+        </select>
+        <button class="btn btn-success" style="padding:7px 12px;font-size:12px;" onclick="loadInstOrbScanner()">🔄 Refresh Scan</button>
+        <button class="btn btn-outline" style="padding:7px 10px;font-size:11.5px;" onclick="triggerInstOrbAlert('ENTRY')">📲 Entry Alert</button>
+        <button class="btn btn-outline" style="padding:7px 10px;font-size:11.5px;" onclick="triggerInstOrbAlert('T1_HIT')">🛡️ T1 Trail</button>
+        <button class="btn btn-outline" style="padding:7px 10px;font-size:11.5px;" onclick="triggerInstOrbAlert('SNAPSHOT')">📊 Flow Snapshot</button>
+      </div>
+    </div>
+
+    <div id="inst_orb_status_line" style="font-size:12px;color:var(--mute);margin-bottom:12px;font-family:var(--font-mono);"></div>
+
+    <!-- Top Summary Card + Why It Qualified Breakdown -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(380px, 1fr));gap:16px;margin-bottom:20px;">
+      <div class="bot-dock" style="margin-bottom:0;background:var(--panel);" id="inst_top_card">
+        <div style="color:var(--mute);padding:24px;text-align:center;">Loading top setup...</div>
+      </div>
+      <div class="bot-dock" style="margin-bottom:0;background:var(--panel);" id="inst_why_card">
+        <div style="color:var(--mute);padding:24px;text-align:center;">Loading qualification rules...</div>
+      </div>
+    </div>
+
+    <!-- Money Flow Top 5 Longs & Top 5 Shorts -->
+    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(380px, 1fr));gap:16px;margin-bottom:20px;">
+      <div class="bot-dock" style="margin-bottom:0;background:var(--panel);">
+        <h4 style="font-size:13.5px;font-weight:800;color:var(--ok);margin-bottom:10px;">🟢 Money Flow Top 5 Longs (Price % + Futures OI % + Flow)</h4>
+        <div class="trend-table-wrap">
+          <table class="trend-table">
+            <thead>
+              <tr><th>Stock</th><th>LTP</th><th>Price %</th><th>Futures OI</th><th>Flow Score</th></tr>
+            </thead>
+            <tbody id="inst_mf_longs"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="bot-dock" style="margin-bottom:0;background:var(--panel);">
+        <h4 style="font-size:13.5px;font-weight:800;color:var(--danger);margin-bottom:10px;">🔴 Money Flow Top 5 Shorts (Price % + Futures OI % + Flow)</h4>
+        <div class="trend-table-wrap">
+          <table class="trend-table">
+            <thead>
+              <tr><th>Stock</th><th>LTP</th><th>Price %</th><th>Futures OI</th><th>Flow Score</th></tr>
+            </thead>
+            <tbody id="inst_mf_shorts"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Multi-Stock Setup Board Grid -->
+    <h4 style="font-size:14px;font-weight:800;margin-bottom:10px;">📋 Multi-Stock Setup Board Grid (Click any card to inspect chart &amp; rules)</h4>
+    <div id="inst_board_grid" class="cards-grid"></div>
   </div>
 
   <!-- TAB 6: PRO SETUPS (15m ORB + VWAP BREAKOUT & 200-EMA PULLBACK + NR7 SQUEEZE) -->
@@ -1224,6 +1299,7 @@ function switchTab(t) {
   $('tab_top20').classList.toggle('active', t === 'top20');
   $('tab_signals').classList.toggle('active', t === 'signals');
   $('tab_custom').classList.toggle('active', t === 'custom');
+  $('tab_inst_orb').classList.toggle('active', t === 'inst_orb');
   $('tab_pro').classList.toggle('active', t === 'pro');
   $('tab_mr').classList.toggle('active', t === 'meanrev');
   $('tab_tradelog').classList.toggle('active', t === 'tradelog');
@@ -1235,6 +1311,7 @@ function switchTab(t) {
   $('view_top20').style.display = t === 'top20' ? 'block' : 'none';
   $('view_signals').style.display = t === 'signals' ? 'block' : 'none';
   $('view_custom').style.display = t === 'custom' ? 'block' : 'none';
+  $('view_inst_orb').style.display = t === 'inst_orb' ? 'block' : 'none';
   $('view_pro').style.display = t === 'pro' ? 'block' : 'none';
   $('view_meanrev').style.display = t === 'meanrev' ? 'block' : 'none';
   $('view_tradelog').style.display = t === 'tradelog' ? 'block' : 'none';
@@ -1246,6 +1323,7 @@ function switchTab(t) {
   if (t === 'top20') loadNiftyTop20(false);
   if (t === 'signals') loadStockSignals(false);
   if (t === 'custom') loadCustomStrategy(false);
+  if (t === 'inst_orb') loadInstOrbScanner();
   if (t === 'pro') loadProStrategies(false);
   if (t === 'meanrev') loadMeanReversion(false);
   if (t === 'tradelog') loadTradeLog();
@@ -2799,6 +2877,209 @@ async function loadMeanReversion(isSilent = false) {
     isRefreshingTab = false;
     btn.disabled = false;
     btn.textContent = "📉 Scan Mean Reversion + Backtest";
+  }
+}
+
+
+// ---- Institutional ORB & Money Flow Tab Logic (Lightweight Charts + Angel One SmartAPI) ----
+let instOrbSetups = [];
+let selectedInstSym = null;
+
+function drawInstLightweightChart(containerId, setup, isHero = true) {
+  const el = $(containerId);
+  if (!el || !window.LightweightCharts) return;
+  el.innerHTML = '';
+
+  const chart = LightweightCharts.createChart(el, {
+    width: el.clientWidth || 340,
+    height: isHero ? 250 : 165,
+    layout: {
+      background: { type: 'solid', color: '#0b0f19' },
+      textColor: '#8e9bb5',
+      fontFamily: 'JetBrains Mono, monospace',
+      fontSize: 10
+    },
+    grid: {
+      vertLines: { color: '#182236' },
+      horzLines: { color: '#182236' }
+    },
+    rightPriceScale: { borderColor: '#232d42' },
+    timeScale: { borderColor: '#232d42', timeVisible: true, secondsVisible: false }
+  });
+
+  const candles = chart.addCandlestickSeries({
+    upColor: '#0ecb81', downColor: '#f6465d',
+    borderVisible: false, wickUpColor: '#0ecb81', wickDownColor: '#f6465d'
+  });
+
+  const bars = setup.bars_5m || [];
+  candles.setData(bars.map(b => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close })));
+
+  const vwapLine = chart.addLineSeries({ color: '#f5a623', lineWidth: 2, title: isHero ? 'VWAP' : '' });
+  vwapLine.setData(bars.map(b => ({ time: b.time, value: b.vwap })));
+
+  const ema9Line = chart.addLineSeries({ color: '#38bdf8', lineWidth: 1, title: isHero ? '9 EMA' : '' });
+  ema9Line.setData(bars.map(b => ({ time: b.time, value: b.ema9 })));
+
+  const ema20Line = chart.addLineSeries({ color: '#a855f7', lineWidth: 1, title: isHero ? '20 EMA' : '' });
+  ema20Line.setData(bars.map(b => ({ time: b.time, value: b.ema20 })));
+
+  if (isHero) {
+    candles.createPriceLine({ price: setup.entry, color: '#3861fb', lineWidth: 2, lineStyle: 0, axisLabelVisible: true, title: 'ENTRY' });
+    candles.createPriceLine({ price: setup.active_sl, color: '#f6465d', lineWidth: 2, lineStyle: 2, axisLabelVisible: true, title: setup.sl_trailed ? 'TRAILED SL' : 'SL' });
+    candles.createPriceLine({ price: setup.t1, color: '#0ecb81', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'T1' });
+    candles.createPriceLine({ price: setup.t2, color: '#34d399', lineWidth: 2, lineStyle: 0, axisLabelVisible: true, title: 'T2 (3R)' });
+  } else {
+    candles.createPriceLine({ price: setup.orb_high, color: '#38bdf8', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'ORB H' });
+    candles.createPriceLine({ price: setup.prev_high, color: '#f5a623', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'PDH' });
+  }
+  chart.timeScale().fitContent();
+}
+
+function selectInstOrbSetup(sym) {
+  selectedInstSym = sym;
+  const s = instOrbSetups.find(x => x.symbol === sym) || instOrbSetups[0];
+  if (!s) return;
+
+  const badge = s.is_pick
+    ? `<span class="tag tag-safe">★ PICK (${s.quality_score}/100)</span>`
+    : `<span class="tag tag-blue">QUALIFIED (${s.quality_score}/100)</span>`;
+  const trailBadge = s.sl_trailed
+    ? `<span class="tag tag-safe">🛡️ T1 HIT • SL AT COST</span>`
+    : `<span class="tag tag-warn">RISK ${s.risk_pct}%</span>`;
+
+  $('inst_top_card').innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;border-bottom:1px solid var(--border);padding-bottom:10px;">
+      <div style="display:flex;align-items:center;gap:12px;">
+        <div style="width:52px;height:52px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:conic-gradient(var(--ok) ${s.quality_score}%, var(--card) 0);position:relative;">
+          <div style="position:absolute;inset:5px;border-radius:50%;background:var(--panel);"></div>
+          <span style="position:relative;z-index:2;font-family:var(--font-mono);font-weight:800;font-size:14px;">${s.quality_score}</span>
+        </div>
+        <div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span style="font-size:18px;font-weight:800;font-family:var(--font-mono);">${esc(s.symbol)}</span>
+            ${badge} ${trailBadge}
+          </div>
+          <div style="font-size:11.5px;color:var(--mute);margin-top:2px;">
+            ${esc(s.strategies.join(' + '))} | <b style="color:var(--ok);">${esc(s.vwap_status)}</b> | OI: <b>${s.fut_oi_pct >= 0 ? '+' : ''}${s.fut_oi_pct}% (${esc(s.oi_buildup)})</b>
+          </div>
+        </div>
+      </div>
+      <div style="text-align:right;font-family:var(--font-mono);">
+        <div style="font-size:17px;font-weight:800;">₹${s.ltp.toFixed(2)}</div>
+        <div style="font-size:11.5px;color:${s.live_r >= 0 ? 'var(--ok)' : 'var(--danger)'};font-weight:700;">Live: ${s.live_r >= 0 ? '+' : ''}${s.live_r}R | Flow: ${s.flow_score >= 0 ? '+' : ''}${s.flow_score}</div>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(5, 1fr);gap:6px;margin:10px 0;font-family:var(--font-mono);font-size:12px;">
+      <div style="background:var(--card);padding:6px 8px;border-radius:6px;"><span style="display:block;font-size:9.5px;color:var(--mute);">ENTRY</span><b style="color:#7997fc;">₹${s.entry}</b></div>
+      <div style="background:var(--card);padding:6px 8px;border-radius:6px;"><span style="display:block;font-size:9.5px;color:var(--mute);">${s.sl_trailed ? 'TRAILED SL' : 'STOP LOSS'}</span><b style="color:var(--danger);">₹${s.active_sl}</b></div>
+      <div style="background:var(--card);padding:6px 8px;border-radius:6px;"><span style="display:block;font-size:9.5px;color:var(--mute);">T1 (0.85R)</span><b style="color:var(--ok);">₹${s.t1}</b></div>
+      <div style="background:var(--card);padding:6px 8px;border-radius:6px;"><span style="display:block;font-size:9.5px;color:var(--mute);">T2 (3R)</span><b style="color:#34d399;">₹${s.t2}</b></div>
+      <div style="background:var(--card);padding:6px 8px;border-radius:6px;"><span style="display:block;font-size:9.5px;color:var(--mute);">ATR / RISK</span><b>₹${s.daily_atr}</b></div>
+    </div>
+
+    <div id="inst_hero_lw_chart" style="height:250px;width:100%;border-radius:8px;overflow:hidden;border:1px solid var(--border-light);"></div>
+  `;
+
+  const rulesHtml = (s.breakdown || []).map(r => {
+    const isNeg = String(r.points).startsWith('-');
+    const tagCls = isNeg ? 'tag-hot' : (r.points === '0' ? 'tag-warn' : 'tag-safe');
+    return `
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;background:var(--card);padding:8px 10px;border-radius:8px;margin-bottom:7px;border:1px solid var(--border);">
+        <div>
+          <div style="font-weight:700;font-size:12px;">${esc(r.rule)}</div>
+          <div style="font-size:11px;color:var(--mute);">${esc(r.detail)}</div>
+        </div>
+        <span class="tag ${tagCls}">${esc(r.points)} pts</span>
+      </div>`;
+  }).join('');
+
+  $('inst_why_card').innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:8px;margin-bottom:10px;">
+      <h4 style="font-size:13.5px;font-weight:800;">🧠 Why ${esc(s.symbol)} Qualified (${s.quality_score}/100)</h4>
+      <span class="tag tag-blue">Vol: ${s.rel_vol_10}x | Slot: ${s.rel_vol_slot}x</span>
+    </div>
+    ${rulesHtml}
+  `;
+
+  setTimeout(() => drawInstLightweightChart('inst_hero_lw_chart', s, true), 30);
+}
+
+async function loadInstOrbScanner() {
+  const strat = $('inst_orb_strat')?.value || 'ALL';
+  const minScore = $('inst_orb_min_score')?.value || '60';
+  try {
+    const r = await fetch(`/api/orb-scanner?strategy=${encodeURIComponent(strat)}&min_score=${minScore}`, {
+      headers: { "x-key": key }
+    });
+    if (r.status === 401) {
+      openSubscriptionModal();
+      return;
+    }
+    const d = await r.json();
+    instOrbSetups = d.setups || [];
+    $('inst_orb_status_line').textContent = `Updated: ${d.as_of_ist} | Scanned: ${d.total_scanned} F&O Stocks | Qualified (60+): ${d.qualified_count} | PICK (90+): ${d.pick_count}`;
+
+    // Money Flow Top 5 Longs & Shorts
+    const renderMf = (rows, isLong) => (rows || []).map(x => `
+      <tr>
+        <td style="font-weight:800;">${esc(x.symbol)}</td>
+        <td>₹${x.ltp.toFixed(2)}</td>
+        <td style="color:${x.price_chg_pct >= 0 ? 'var(--ok)' : 'var(--danger)'};font-weight:700;">${x.price_chg_pct >= 0 ? '+' : ''}${x.price_chg_pct.toFixed(2)}%</td>
+        <td>${x.fut_oi_pct >= 0 ? '+' : ''}${x.fut_oi_pct.toFixed(2)}% <span style="font-size:10px;color:var(--mute);">(${esc(x.oi_buildup)})</span></td>
+        <td style="color:${isLong ? 'var(--ok)' : 'var(--danger)'};font-weight:800;">${x.flow_score >= 0 ? '+' : ''}${x.flow_score}</td>
+      </tr>
+    `).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--mute);">No signals</td></tr>';
+
+    $('inst_mf_longs').innerHTML = renderMf(d.money_flow?.top5_longs, true);
+    $('inst_mf_shorts').innerHTML = renderMf(d.money_flow?.top5_shorts, false);
+
+    // Setup Board Grid
+    $('inst_board_grid').innerHTML = instOrbSetups.map(s => `
+      <div class="opp-card" style="cursor:pointer;" onclick="selectInstOrbSetup('${esc(s.symbol)}')">
+        <div class="opp-top">
+          <div class="opp-title">${esc(s.symbol)} <span style="font-size:11px;color:var(--mute);font-weight:500;">(${esc(s.strategies.join(' • '))})</span></div>
+          <span class="tag ${s.is_pick ? 'tag-safe' : 'tag-blue'}">${s.is_pick ? '★ PICK ' : 'SCORE '}${s.quality_score}</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:11.5px;color:var(--mute);">
+          <span>Entry: <b style="color:var(--ink);">₹${s.entry}</b></span>
+          <span>SL: <b style="color:var(--danger);">₹${s.active_sl}</b></span>
+          <span>T2: <b style="color:var(--ok);">₹${s.t2}</b></span>
+          <span>Live: <b style="color:${s.live_r >= 0 ? 'var(--ok)' : 'var(--danger)'};">${s.live_r >= 0 ? '+' : ''}${s.live_r}R</b></span>
+        </div>
+        <div id="inst_mini_${esc(s.symbol)}" style="height:165px;width:100%;border-radius:8px;overflow:hidden;border:1px solid var(--border);"></div>
+      </div>
+    `).join('') || '<div style="color:var(--mute);padding:20px;">No qualified setups matched current filter.</div>';
+
+    setTimeout(() => {
+      instOrbSetups.forEach(s => drawInstLightweightChart(`inst_mini_${s.symbol}`, s, false));
+    }, 50);
+
+    if (instOrbSetups.length) {
+      const target = (selectedInstSym && instOrbSetups.some(x => x.symbol === selectedInstSym)) ? selectedInstSym : instOrbSetups[0].symbol;
+      selectInstOrbSetup(target);
+    }
+  } catch (e) {
+    $('inst_orb_status_line').textContent = 'Error loading ORB scanner.';
+  }
+}
+
+async function triggerInstOrbAlert(type) {
+  try {
+    const r = await fetch('/api/telegram/test-alert', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-key': key },
+      body: JSON.stringify({ type })
+    });
+    const d = await r.json();
+    alert((d.telegram_sent ? '✅ Telegram Alert Sent!
+
+' : 'ℹ️ Preview:
+
+') + d.preview);
+  } catch (e) {
+    alert('Alert failed');
   }
 }
 
