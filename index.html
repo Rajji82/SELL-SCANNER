@@ -506,7 +506,10 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
       <div style="background:var(--panel);border:1px solid var(--border-light);border-radius:10px;padding:14px;">
         <h3 style="font-size:13.5px;font-weight:700;color:var(--ok);margin-bottom:6px;">🔑 पहले से License Key है?</h3>
         <p style="font-size:11.5px;color:var(--mute);margin-bottom:10px;">पेमेंट के बाद मिली अपनी <b>ALPHA-XXXX-XXXX-XXXX</b> की (या Admin Password) यहाँ डालें:</p>
-        <input type="text" id="sub_license_input" placeholder="ALPHA-XXXX-XXXX-XXXX" style="font-family:var(--font-mono);text-transform:uppercase;margin-bottom:10px;">
+        <div style="position:relative;margin-bottom:10px;">
+          <input type="password" id="sub_license_input" autocomplete="off" placeholder="License Key ya Admin Password" style="font-family:var(--font-mono);padding-right:42px;">
+          <button type="button" onclick="toggleLicenseVisibility()" title="Show / Hide" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:transparent;border:none;color:var(--mute);cursor:pointer;font-size:14px;">👁️</button>
+        </div>
         <button class="btn btn-success" style="width:100%;padding:10px;" onclick="activateLicenseKey()">🚀 Activate Access</button>
         <div id="sub_activate_msg" style="font-size:11.5px;margin-top:8px;"></div>
       </div>
@@ -551,6 +554,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     <span id="sub_plan_badge" class="tag tag-warn" style="cursor:pointer;" onclick="openSubscriptionModal()">🔒 Free / Locked</span>
     <button class="btn btn-success" style="padding:5px 12px;font-size:11.5px;font-weight:800;" onclick="openSubscriptionModal()">💎 Plans (₹500 – ₹9,000)</button>
     <button class="btn btn-outline" id="btn_open_admin" style="padding:5px 10px;font-size:11.5px;display:none;" onclick="switchTab('admin')">👑 Admin Panel</button>
+    <button class="btn btn-outline" id="btn_logout_key" style="padding:5px 9px;font-size:11px;color:var(--danger);border-color:rgba(246,70,93,0.4);" onclick="logoutSession()" title="Lock / Logout">🚪 Lock</button>
     <div class="status-dot"></div>
     <span id="market_clock">09:15:00 IST</span>
   </div>
@@ -2478,7 +2482,6 @@ async function initSubscriptionSystem() {
   } catch (e) {}
 
   if (key) {
-    $('sub_license_input').value = key;
     await refreshSubscriptionBadge();
   } else {
     setTimeout(() => openSubscriptionModal(), 800);
@@ -2528,6 +2531,21 @@ function closeSubscriptionModal() {
   $('sub_modal').style.display = "none";
 }
 
+function toggleLicenseVisibility() {
+  const inp = $('sub_license_input');
+  if (!inp) return;
+  inp.type = inp.type === 'password' ? 'text' : 'password';
+}
+
+function logoutSession() {
+  key = "";
+  localStorage.removeItem("key");
+  if ($('sub_license_input')) $('sub_license_input').value = "";
+  if ($('btn_open_admin')) $('btn_open_admin').style.display = "none";
+  refreshSubscriptionBadge();
+  openSubscriptionModal();
+}
+
 async function activateLicenseKey() {
   const val = $('sub_license_input').value.trim();
   if (!val) return;
@@ -2535,6 +2553,8 @@ async function activateLicenseKey() {
   localStorage.setItem("key", key);
   const ok = await refreshSubscriptionBadge();
   if (ok) {
+    $('sub_license_input').value = "";
+    $('sub_license_input').type = "password";
     $('sub_activate_msg').innerHTML = '<span style="color:var(--ok);font-weight:700;">✅ Access Activated! Loading live dashboard...</span>';
     setTimeout(() => {
       closeSubscriptionModal();
