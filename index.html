@@ -84,6 +84,52 @@ header {
   background: var(--accent); box-shadow: 0 -2px 8px var(--accent);
 }
 
+/* Mobile Responsive Vertical Tabs (<= 768px) */
+@media (max-width: 768px) {
+  .tab-bar {
+    flex-direction: column;
+    overflow-x: visible;
+    border-bottom: none;
+    gap: 8px;
+    background: var(--panel);
+    padding: 10px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+  }
+  .tab-btn {
+    width: 100%;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 14px;
+    border-radius: 8px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    white-space: normal;
+    font-size: 13.5px;
+  }
+  .tab-btn::after {
+    content: '›';
+    position: static;
+    height: auto;
+    background: transparent !important;
+    box-shadow: none !important;
+    font-size: 16px;
+    color: var(--mute);
+  }
+  .tab-btn.active {
+    background: rgba(56, 97, 251, 0.16);
+    border-color: var(--accent);
+    color: var(--ink);
+  }
+  .tab-btn.active::after {
+    content: '●';
+    font-size: 11px;
+    color: var(--ok);
+  }
+}
+
 /* Toolbar */
 .toolbar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; background: var(--panel); padding: 12px; border-radius: 12px; border: 1px solid var(--border); }
 .input-group { flex: 1 1 240px; }
@@ -1335,6 +1381,17 @@ function switchTab(t) {
         loadOrderFlow(true);
       }
     }, 2500);
+  }
+
+  if (window.innerWidth <= 768) {
+    const viewMap = {
+      scanner: 'view_scanner', orderflow: 'view_orderflow', top20: 'view_top20',
+      signals: 'view_signals', custom: 'view_custom', inst_orb: 'view_inst_orb',
+      pro: 'view_pro', meanrev: 'view_meanrev', tradelog: 'view_tradelog',
+      backtest: 'view_backtest', admin: 'view_admin'
+    };
+    const targetEl = $(viewMap[t]);
+    if (targetEl) targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 }
 
