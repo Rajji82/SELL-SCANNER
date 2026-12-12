@@ -47,6 +47,8 @@ import sqlite3, secrets, hmac, hashlib
 RAZORPAY_KEY_ID = os.getenv("RAZORPAY_KEY_ID", "")
 RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "")
 UPI_ID = os.getenv("UPI_ID", "yourname@okaxis")
+UPI_QR_URL = os.getenv("UPI_QR_URL", "/upi-qr.png").strip() or "/upi-qr.png"
+
 
 SUBSCRIPTION_PLANS = {
     "WEEKLY": {
@@ -61,7 +63,7 @@ SUBSCRIPTION_PLANS = {
         "code": "MONTHLY",
         "label": "1 Month Pro (30 Days)",
         "short_label": "Monthly (30d)",
-        "price_inr": 2000,
+        "price_inr": 1800,
         "days": 30,
         "badge": "POPULAR"
     },
@@ -105,8 +107,8 @@ def _init_sub_db():
                 name TEXT NOT NULL,
                 phone TEXT,
                 email TEXT,
-                plan_name TEXT DEFAULT 'Pro Monthly (₹2,000)',
-                amount_paid REAL DEFAULT 2000.0,
+                plan_name TEXT DEFAULT 'Pro Monthly (₹1,800)',
+                amount_paid REAL DEFAULT 1800.0,
                 payment_ref TEXT,
                 status TEXT DEFAULT 'ACTIVE',
                 created_at TEXT NOT NULL,
@@ -121,7 +123,7 @@ def _init_sub_db():
                 phone TEXT NOT NULL,
                 utr_number TEXT NOT NULL,
                 plan_code TEXT DEFAULT 'MONTHLY',
-                amount REAL DEFAULT 2000.0,
+                amount REAL DEFAULT 1800.0,
                 status TEXT DEFAULT 'PENDING',
                 license_key TEXT,
                 created_at TEXT NOT NULL
@@ -165,7 +167,7 @@ def _generate_license_key():
     return f"ALPHA-{part1}-{part2}-{part3}"
 
 
-def _create_subscriber_record(name, phone="", email="", amount=2000.0, payment_ref="MANUAL", days=30, plan_name=""):
+def _create_subscriber_record(name, phone="", email="", amount=1800.0, payment_ref="MANUAL", days=30, plan_name=""):
     now_ist = dt.datetime.now(IST)
     exp_ist = now_ist + dt.timedelta(days=days)
     lic_key = _generate_license_key()
@@ -232,7 +234,7 @@ def _verify_access(x_key: str, admin_only: bool = False):
         row = cur.fetchone()
         if not row:
             conn.close()
-            raise HTTPException(401, "Invalid License Key! Kripya sahi key daalein ya ₹2,000/month plan subscribe karein.")
+            raise HTTPException(401, "Invalid License Key! Kripya sahi key daalein ya ₹1,800/month plan subscribe karein.")
 
         name, phone, status, expires_at_str, tg_chat_id = row
         now_ist = dt.datetime.now(IST)
@@ -248,7 +250,7 @@ def _verify_access(x_key: str, admin_only: bool = False):
             conn.execute("UPDATE subscribers SET status = 'EXPIRED' WHERE license_key = ?", (token.upper(),))
             conn.commit()
             conn.close()
-            raise HTTPException(403, "Aapka 30-din ka subscription expire ho gaya hai! Kripya ₹2,000 se renew karein.")
+            raise HTTPException(403, "Aapka 30-din ka subscription expire ho gaya hai! Kripya ₹1,800 se renew karein.")
 
         days_left = max(1, (exp_dt - now_ist).days)
         conn.execute(
@@ -678,10 +680,10 @@ def send_telegram_alert(symbol, interval, data, source="LIVE", exchange="NSE"):
     if len(_sent_alerts) > 500:
         _sent_alerts.clear()
 
-    emoji = "🔴 SELL" if data["signal"] == "SELL" else "🟢 BUY"
-    tag = "🤖 AUTO-SCAN" if source == "AUTO" else ("🧪 TEST" if source == "TEST" else "⚡ SIGNAL")
+    cond_label = "🔴 BEARISH SETUP" if data["signal"] == "SELL" else "🟢 BULLISH SETUP"
+    tag = "🤖 AUTO-SCAN" if source == "AUTO" else ("🧪 TEST" if source == "TEST" else "⚡ TECH SCAN")
     exch_badge = "🛢️ MCX" if exchange == "MCX" else "📈 NSE"
-    rating_badge = {"HIGH": "🟢 HIGH CONVICTION", "MEDIUM": "🟡 MEDIUM CAUTION", "AVOID": "🔴 AVOID / TRAP"}.get(risk_rating, risk_rating)
+    rating_badge = {"HIGH": "🟢 HIGH SCORE", "MEDIUM": "🟡 MODERATE", "AVOID": "🔴 HIGH RISK / CAUTION"}.get(risk_rating, risk_rating)
 
     if "rsi14" in data:
         ind_line = f"💰 Close: `{data.get('close')}` | EMA25: `{data.get('ema25')}` | RSI: `{data.get('rsi14')}` (`{data.get('open_relation')}`)\n"
@@ -693,15 +695,15 @@ def send_telegram_alert(symbol, interval, data, source="LIVE", exchange="NSE"):
         regime_line = f"🧭 VWAP: `{data.get('vwap', 'N/A')}` | ADX(14): `{data.get('adx14', 'N/A')}` (`{data.get('regime', '')}`)\n"
 
     msg = (
-        f"*{tag} ({exch_badge}) | {emoji}: {symbol} ({interval}m)*\n"
-        f"🏅 *Rating:* `{rating_badge}`\n"
+        f"*{tag} ({exch_badge}) | {cond_label}: {symbol} ({interval}m)*\n"
+        f"📌 *Condition:* `{data.get('signal')} RULE MET` | *Score/Risk:* `{rating_badge}`\n"
         f"🕒 Candle End: `{data.get('candle_end_ist')}`\n"
         f"{ind_line}"
         f"{regime_line}"
         f"📊 Volume Ratio: `{data.get('vol_ratio', 'N/A')}x`\n"
-        f"🛑 Trailing SL: `{data.get('trailing_sl')}`\n"
-        f"🎯 Target (1:2): `{data.get('target_2r')}`\n\n"
-        f"🧠 *Multi-Agent Debate:*\n{ai_note}"
+        f"📏 Ref Stop Level: `{data.get('trailing_sl')}` | Ref Projection (1:2): `{data.get('target_2r')}`\n\n"
+        f"🧠 *Technical & Risk Notes:*\n{ai_note}\n\n"
+        f"⚠️ *Disclaimer:* यह केवल तकनीकी संकेतक डेटा है, कोई निवेश सलाह या कॉल नहीं। F&O ट्रेडिंग में जोखिम है।"
     )
     send_telegram_raw(msg, broadcast_subscribers=True)
 
@@ -2912,11 +2914,12 @@ def _format_free_channel_pick_message(pick):
     t2 = pick.get("t2")
     oi_txt = f"{pick.get('fut_oi_pct', 0):+.2f}% ({pick.get('oi_buildup', 'OI')})"
     return (
-        f"🔥 *FREE CHANNEL HIGH-SCORE PICK ({score}/100) — {sym}*\n"
-        f"⚡ *Setup:* `{strat}` | *Spot:* `₹{pick.get('ltp')}`\n"
-        f"🎯 *Entry:* `₹{entry}` | *SL:* `₹{sl}`\n"
-        f"🏁 *T1:* `₹{t1}` | *T2:* `₹{t2}`\n"
+        f"📊 *TECHNICAL SCANNER ALERT (Score {score}/100) — {sym}*\n"
+        f"⚙️ *Rule Triggered:* `{strat}` | *Spot:* `₹{pick.get('ltp')}`\n"
+        f"📍 *Ref Level:* `₹{entry}` | *Ref SL:* `₹{sl}`\n"
+        f"📐 *Ref T1:* `₹{t1}` | *Ref T2:* `₹{t2}`\n"
         f"📈 *Futures OI:* `{oi_txt}`\n\n"
+        f"⚠️ *Disclaimer:* केवल शैक्षिक व तकनीकी विश्लेषण के लिए; निवेश सलाह/कॉल नहीं। F&O में जोखिम है।\n"
         f"👉 *बाकी सभी 15 सेटअप्स और लाइव स्ट्रैंगल डेटा के लिए AlphaOption Pro पर जाएं:*\n"
         f"🔗 {ALPHA_PRO_WEBSITE_URL}"
     )
@@ -3086,6 +3089,7 @@ def public_landing_showcase():
     return {
         "plans": list(SUBSCRIPTION_PLANS.values()),
         "upi_id": UPI_ID,
+        "upi_qr_url": UPI_QR_URL,
         "razorpay_enabled": bool(RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET),
         "track_record": {
             "win_rate_pct": analytics["totals"]["win_rate_pct"],
@@ -3124,7 +3128,7 @@ def claim_two_day_free_trial(data: dict):
             conn.close()
             raise HTTPException(
                 400,
-                f"Is mobile number ({phone_10}) par pehle hi Free Trial ({existing[0]}) liya ja chuka hai. Kripya ₹500 Weekly ya ₹2,000 Monthly plan chunein."
+                f"Is mobile number ({phone_10}) par pehle hi Free Trial ({existing[0]}) liya ja chuka hai. Kripya ₹500 Weekly ya ₹1,800 Monthly plan chunein."
             )
         conn.close()
 
@@ -4087,6 +4091,15 @@ def live_order_flow(symbols: str = "RELIANCE,SBIN,HDFCBANK,CRUDEOIL,NATURALGAS",
     return {"as_of_ist": now_ist.strftime("%H:%M:%S"), "results": results}
 
 
+
+@app.get("/upi-qr.png")
+def upi_qr_image():
+    qr_path = os.path.join(os.path.dirname(__file__), "upi-qr.png")
+    if os.path.exists(qr_path):
+        return FileResponse(qr_path)
+    raise HTTPException(404, "UPI QR image not uploaded yet")
+
+
 @app.get("/")
 def home():
     return FileResponse(os.path.join(os.path.dirname(__file__), "index.html"))
@@ -4142,10 +4155,11 @@ def api_orb_telegram_alert(payload: dict, x_key: str = Header(default="")):
         )
     elif top:
         msg = (
-            f"⚡ *ENTRY TRIGGERED [{top['primary_strategy']}]: {top['symbol']}*\n"
-            f"🏅 Quality Score: `{top['quality_score']}/100` ({top['badge_label']})\n"
-            f"💰 Entry: `₹{top['entry']}` | SL: `₹{top['initial_sl']}` | T1: `₹{top['t1']}` | T2: `₹{top['t2']}`\n"
-            f"📈 OI: `{top['fut_oi_pct']:+.2f}%` ({top['oi_buildup']}) | Flow: `{top['flow_score']:+d}`"
+            f"⚡ *TECHNICAL RULE MATCH [{top['primary_strategy']}]: {top['symbol']}*\n"
+            f"🏅 Scanner Score: `{top['quality_score']}/100` ({top['badge_label']})\n"
+            f"💰 Ref Level: `₹{top['entry']}` | Ref SL: `₹{top['initial_sl']}` | Ref T1: `₹{top['t1']}` | Ref T2: `₹{top['t2']}`\n"
+            f"📈 OI: `{top['fut_oi_pct']:+.2f}%` ({top['oi_buildup']}) | Flow: `{top['flow_score']:+d}`\n"
+            f"⚠️ *Disclaimer:* केवल तकनीकी विश्लेषण/डेटा के लिए; कोई सलाह या कॉल नहीं।"
         )
     else:
         msg = "✅ AlphaOption Institutional ORB Scanner Telegram Webhook Connected!"
