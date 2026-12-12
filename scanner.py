@@ -131,6 +131,26 @@ def _init_sub_db():
             conn.execute("ALTER TABLE payment_requests ADD COLUMN plan_code TEXT DEFAULT 'MONTHLY'")
         except Exception:
             pass
+        try:
+            conn.execute("ALTER TABLE subscribers ADD COLUMN telegram_chat_id TEXT DEFAULT ''")
+        except Exception:
+            pass
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS trial_claims (
+                phone TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                license_key TEXT NOT NULL,
+                claimed_at TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS user_trade_logs (
+                id TEXT PRIMARY KEY,
+                user_key TEXT NOT NULL,
+                entry_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
         conn.commit()
         conn.close()
 
@@ -192,7 +212,7 @@ def _verify_access(x_key: str, admin_only: bool = False):
     """
     token = (x_key or "").strip()
     if APP_TOKEN and token == APP_TOKEN:
-        return {"role": "ADMIN", "name": "Owner (Admin)", "days_left": 9999}
+        return {"role": "ADMIN", "name": "Owner (Admin)", "telegram_chat_id": TELEGRAM_CHAT_ID, "days_left": 9999}
 
     if admin_only:
         raise HTTPException(401, "Admin password required")
@@ -206,7 +226,7 @@ def _verify_access(x_key: str, admin_only: bool = False):
     with _sub_db_lock:
         conn = sqlite3.connect(SUB_DB_PATH)
         cur = conn.execute(
-            "SELECT name, phone, status, expires_at FROM subscribers WHERE license_key = ?",
+            "SELECT name, phone, status, expires_at, COALESCE(telegram_chat_id, '') FROM subscribers WHERE license_key = ?",
             (token.upper(),)
         )
         row = cur.fetchone()
@@ -214,7 +234,7 @@ def _verify_access(x_key: str, admin_only: bool = False):
             conn.close()
             raise HTTPException(401, "Invalid License Key! Kripya sahi key daalein ya ₹2,000/month plan subscribe karein.")
 
-        name, phone, status, expires_at_str = row
+        name, phone, status, expires_at_str, tg_chat_id = row
         now_ist = dt.datetime.now(IST)
         exp_dt = dt.datetime.fromisoformat(expires_at_str)
         if exp_dt.tzinfo is None:
@@ -243,6 +263,7 @@ def _verify_access(x_key: str, admin_only: bool = False):
         "license_key": token.upper(),
         "name": name,
         "phone": phone,
+        "telegram_chat_id": tg_chat_id or "",
         "expires_at": exp_dt.strftime("%d %b %Y"),
         "days_left": days_left,
     }
@@ -324,6 +345,53 @@ _trade_log_entries = [
 ]
 
 
+
+def _user_scope_id(info):
+    if info.get("role") == "ADMIN":
+        return "ADMIN"
+    return f"SUB:{info.get('license_key', 'DEFAULT').upper()}"
+
+
+def _load_entries_for_user(info):
+    scope = _user_scope_id(info)
+    if scope == "ADMIN":
+        with _trade_log_lock:
+            return list(_trade_log_entries)
+
+    with _sub_db_lock:
+        conn = sqlite3.connect(SUB_DB_PATH)
+        rows = conn.execute(
+            "SELECT entry_json FROM user_trade_logs WHERE user_key = ? ORDER BY created_at DESC",
+            (scope,)
+        ).fetchall()
+        conn.close()
+    parsed = []
+    for (ej,) in rows:
+        try:
+            parsed.append(json.loads(ej))
+        except Exception:
+            pass
+    return parsed
+
+
+def _save_entry_for_user(info, entry):
+    scope = _user_scope_id(info)
+    if scope == "ADMIN":
+        with _trade_log_lock:
+            _trade_log_entries.insert(0, entry)
+        return
+
+    now_iso = dt.datetime.now(IST).isoformat(timespec="seconds")
+    with _sub_db_lock:
+        conn = sqlite3.connect(SUB_DB_PATH)
+        conn.execute(
+            "INSERT OR REPLACE INTO user_trade_logs (id, user_key, entry_json, created_at) VALUES (?, ?, ?, ?)",
+            (entry["id"], scope, json.dumps(entry), now_iso)
+        )
+        conn.commit()
+        conn.close()
+
+
 def _compute_trade_log_analytics(entries):
     strategies = ["Short Strangle", "Cash-Secured Put"]
     comparison = []
@@ -398,7 +466,7 @@ def send_mean_reversion_telegram_alert(item):
         f"📊 *RSI (14):* `{item.get('rsi14')}` | *MFI (14):* `{item.get('mfi14')}`\n"
         f"🎯 *Option Play:* {item.get('option_play')}"
     )
-    return send_telegram_raw(msg)
+    return send_telegram_raw(msg, broadcast_subscribers=True)
 
 
 NIFTY_TOP_20 = [
@@ -535,22 +603,59 @@ def _extract_risk_rating(ai_verdict):
     return "MEDIUM"
 
 
-def send_telegram_raw(msg):
-    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
-        return False
-    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-    payload = json.dumps({
-        "chat_id": TELEGRAM_CHAT_ID,
-        "text": msg,
-        "parse_mode": "Markdown",
-    }).encode("utf-8")
-    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+def _get_active_subscriber_chat_ids():
+    now_iso = dt.datetime.now(IST).isoformat(timespec="seconds")
+    chat_ids = set()
     try:
-        urllib.request.urlopen(req, timeout=8)
-        return True
-    except Exception as e:
-        print(f"Telegram send failed: {e}")
+        with _sub_db_lock:
+            conn = sqlite3.connect(SUB_DB_PATH)
+            rows = conn.execute(
+                "SELECT DISTINCT telegram_chat_id FROM subscribers WHERE status = 'ACTIVE' AND expires_at >= ? AND telegram_chat_id IS NOT NULL AND TRIM(telegram_chat_id) != ''",
+                (now_iso,)
+            ).fetchall()
+            conn.close()
+        for r in rows:
+            cid = str(r[0] or "").strip()
+            if cid:
+                chat_ids.add(cid)
+    except Exception:
+        pass
+    return list(chat_ids)
+
+
+def send_telegram_raw(msg, target_chat_id=None, broadcast_subscribers=False):
+    if not TELEGRAM_TOKEN:
         return False
+
+    recipients = []
+    if target_chat_id:
+        recipients = [str(target_chat_id).strip()]
+    else:
+        if TELEGRAM_CHAT_ID:
+            recipients.append(str(TELEGRAM_CHAT_ID).strip())
+        if broadcast_subscribers:
+            for cid in _get_active_subscriber_chat_ids():
+                if cid not in recipients:
+                    recipients.append(cid)
+
+    if not recipients:
+        return False
+
+    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
+    any_ok = False
+    for cid in recipients:
+        payload = json.dumps({
+            "chat_id": cid,
+            "text": msg,
+            "parse_mode": "Markdown",
+        }).encode("utf-8")
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(req, timeout=8)
+            any_ok = True
+        except Exception as e:
+            print(f"Telegram send failed for {cid}: {e}")
+    return any_ok
 
 
 def send_telegram_alert(symbol, interval, data, source="LIVE", exchange="NSE"):
@@ -598,7 +703,7 @@ def send_telegram_alert(symbol, interval, data, source="LIVE", exchange="NSE"):
         f"🎯 Target (1:2): `{data.get('target_2r')}`\n\n"
         f"🧠 *Multi-Agent Debate:*\n{ai_note}"
     )
-    send_telegram_raw(msg)
+    send_telegram_raw(msg, broadcast_subscribers=True)
 
 
 def log_bot(msg):
@@ -979,9 +1084,8 @@ def get_option_buying_setup(a, rows, sym, spot_price, stats):
     except Exception:
         opt_ltp = 0.0
 
-    # Off-market fallback estimate (~2.6% of spot for ATM monthly option) if LTP is 0
     if opt_ltp <= 0:
-        opt_ltp = round(spot_price * 0.026, 2)
+        return None
 
     sl_price = round(opt_ltp * 0.75, 2)       # -25% Stop-Loss
     t1_price = round(opt_ltp * 1.40, 2)       # +40% Target 1 (1:1.6 R:R)
@@ -1338,9 +1442,8 @@ def get_10pct_strangle_metrics(a, rows, sym, spot_price):
     except Exception:
         total_cap = 0
 
-    # ऑफ-मार्केट (रविवार/रात) के लिए सटीक NSE F&O SPAN+Exposure Fallback (~20% of Contract Value)
     if total_cap <= 0:
-        total_cap = round(spot_price * lot_size * 0.20)
+        return None
 
     max_profit = round((pe_ltp + ce_ltp) * lot_size)
     roi_pct = round((max_profit / total_cap) * 100, 2) if total_cap > 0 else 0.0
@@ -1746,7 +1849,7 @@ def generate_and_send_morning_brief():
         f"🧠 *AI Pre-Market Strategy:*\n{ai_summary}"
     )
 
-    sent = send_telegram_raw(msg)
+    sent = send_telegram_raw(msg, broadcast_subscribers=True)
     return {
         "sent": sent,
         "date": today_label,
@@ -2079,6 +2182,79 @@ def _intraday_auto_scan_loop():
 
 threading.Thread(target=_morning_brief_loop, daemon=True).start()
 threading.Thread(target=_intraday_auto_scan_loop, daemon=True).start()
+
+# ============================================================================
+# DAILY AUTOMATED SUBSCRIBER & REVENUE BACKUP TO ADMIN TELEGRAM
+# ============================================================================
+_last_daily_backup_date = None
+SUB_BACKUP_HOUR = int(os.getenv("SUB_BACKUP_HOUR", "22"))
+SUB_BACKUP_MINUTE = int(os.getenv("SUB_BACKUP_MINUTE", "0"))
+
+
+def generate_and_send_subscriber_backup(force_now=False):
+    """Exports all subscribers, license keys, Telegram Chat IDs, and expiries to Admin Telegram."""
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
+        return {"sent": False, "reason": "TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID missing"}
+
+    now_ist = dt.datetime.now(IST)
+    with _sub_db_lock:
+        conn = sqlite3.connect(SUB_DB_PATH)
+        subs = conn.execute(
+            """SELECT license_key, name, phone, plan_name, amount_paid, status, expires_at, COALESCE(telegram_chat_id, '')
+               FROM subscribers ORDER BY created_at DESC"""
+        ).fetchall()
+        pending_cnt = conn.execute("SELECT COUNT(*) FROM payment_requests WHERE status = 'PENDING'").fetchone()[0]
+        conn.close()
+
+    active_subs = [s for s in subs if s[5] == "ACTIVE"]
+    total_rev = sum(float(s[4] or 0.0) for s in subs)
+
+    lines = []
+    for s in subs[:40]:
+        lic, nm, ph, pln, amt, st, exp_at, tg_id = s
+        exp_short = str(exp_at)[:10]
+        tg_tag = f"TG:{tg_id}" if tg_id else "NoTG"
+        lines.append(f"• `{lic}` | {nm} ({ph or '-'}) | {st} | Exp:{exp_short} | ₹{int(amt)} | {tg_tag}")
+
+    roster_block = "\n".join(lines) or "• No subscribers yet."
+    if len(subs) > 40:
+        roster_block += f"\n... (+{len(subs) - 40} more in DB)"
+
+    msg = (
+        f"🗄️ *DAILY SUBSCRIBER & REVENUE BACKUP*\n"
+        f"🕒 Time: `{now_ist.strftime('%d %b %Y %H:%M IST')}`\n"
+        f"👥 Total Keys: `{len(subs)}` | Active: `{len(active_subs)}` | Pending UTR: `{pending_cnt}`\n"
+        f"💰 Total Revenue: `₹{int(total_rev):,}`\n\n"
+        f"📋 *Subscriber Roster:*\n{roster_block}"
+    )
+
+    sent = send_telegram_raw(msg, target_chat_id=TELEGRAM_CHAT_ID)
+    return {
+        "sent": sent,
+        "timestamp": now_ist.strftime("%d %b %Y %H:%M:%S IST"),
+        "total_subscribers": len(subs),
+        "active_subscribers": len(active_subs),
+        "total_revenue_inr": total_rev,
+    }
+
+
+def _daily_subscriber_backup_loop():
+    global _last_daily_backup_date
+    while True:
+        time.sleep(20)
+        try:
+            now_ist = dt.datetime.now(IST)
+            today_str = now_ist.date().isoformat()
+            if now_ist.hour == SUB_BACKUP_HOUR and now_ist.minute == SUB_BACKUP_MINUTE:
+                if _last_daily_backup_date != today_str:
+                    _last_daily_backup_date = today_str
+                    generate_and_send_subscriber_backup(force_now=False)
+        except Exception as e:
+            print(f"Daily backup loop error: {e}")
+
+
+threading.Thread(target=_daily_subscriber_backup_loop, daemon=True).start()
+
 
 
 def calculate_ivr_ivp(current_iv, stats):
@@ -2700,6 +2876,91 @@ def _evaluate_inst_orb_candidate(snap, t_now):
     }
 
 
+
+# ============================================================================
+# FREE TELEGRAM CHANNEL FUNNEL (MAX 1-2 DAILY 90+ PICK ALERTS + PRO CTA)
+# ============================================================================
+FREE_TELEGRAM_CHANNEL_ID = os.getenv("FREE_TELEGRAM_CHANNEL_ID", "").strip()
+FREE_CHANNEL_DAILY_LIMIT = int(os.getenv("FREE_CHANNEL_DAILY_LIMIT", "2"))
+ALPHA_PRO_WEBSITE_URL = os.getenv("ALPHA_PRO_WEBSITE_URL", "https://sell-scanner.onrender.com/").strip()
+
+_free_funnel_lock = threading.Lock()
+_free_funnel_state = {
+    "date": dt.date.today().isoformat(),
+    "posted_count": 0,
+    "posted_symbols": [],
+    "last_posted_at": None,
+    "last_message": None,
+}
+
+
+def _reset_free_funnel_if_new_day():
+    today_str = dt.datetime.now(IST).date().isoformat()
+    if _free_funnel_state["date"] != today_str:
+        _free_funnel_state["date"] = today_str
+        _free_funnel_state["posted_count"] = 0
+        _free_funnel_state["posted_symbols"] = []
+
+
+def _format_free_channel_pick_message(pick):
+    sym = pick.get("symbol", "STOCK")
+    strat = pick.get("primary_strategy", "5M_ORB")
+    score = pick.get("quality_score", 90)
+    entry = pick.get("entry")
+    sl = pick.get("active_sl") or pick.get("initial_sl")
+    t1 = pick.get("t1")
+    t2 = pick.get("t2")
+    oi_txt = f"{pick.get('fut_oi_pct', 0):+.2f}% ({pick.get('oi_buildup', 'OI')})"
+    return (
+        f"🔥 *FREE CHANNEL HIGH-SCORE PICK ({score}/100) — {sym}*\n"
+        f"⚡ *Setup:* `{strat}` | *Spot:* `₹{pick.get('ltp')}`\n"
+        f"🎯 *Entry:* `₹{entry}` | *SL:* `₹{sl}`\n"
+        f"🏁 *T1:* `₹{t1}` | *T2:* `₹{t2}`\n"
+        f"📈 *Futures OI:* `{oi_txt}`\n\n"
+        f"👉 *बाकी सभी 15 सेटअप्स और लाइव स्ट्रैंगल डेटा के लिए AlphaOption Pro पर जाएं:*\n"
+        f"🔗 {ALPHA_PRO_WEBSITE_URL}"
+    )
+
+
+def publish_free_channel_high_score_alerts(setups, force_one=False):
+    """
+    Posts at most FREE_CHANNEL_DAILY_LIMIT (default 2) high-score (90+ PICK) alerts per day
+    to FREE_TELEGRAM_CHANNEL_ID with the AlphaOption Pro funnel CTA.
+    """
+    _reset_free_funnel_if_new_day()
+    if not TELEGRAM_TOKEN or not FREE_TELEGRAM_CHANNEL_ID:
+        return {"posted": 0, "reason": "FREE_TELEGRAM_CHANNEL_ID or TELEGRAM_BOT_TOKEN not configured"}
+
+    with _free_funnel_lock:
+        if _free_funnel_state["posted_count"] >= FREE_CHANNEL_DAILY_LIMIT:
+            return {"posted": 0, "reason": f"Daily limit ({FREE_CHANNEL_DAILY_LIMIT}) already reached"}
+
+        high_picks = [s for s in (setups or []) if float(s.get("quality_score") or 0) >= 90]
+        if not high_picks and force_one and setups:
+            high_picks = [setups[0]]
+
+        posted_now = 0
+        for p in high_picks:
+            if _free_funnel_state["posted_count"] >= FREE_CHANNEL_DAILY_LIMIT:
+                break
+            sym = p.get("symbol")
+            if sym in _free_funnel_state["posted_symbols"]:
+                continue
+
+            msg = _format_free_channel_pick_message(p)
+            ok = send_telegram_raw(msg, target_chat_id=FREE_TELEGRAM_CHANNEL_ID)
+            if ok:
+                posted_now += 1
+                _free_funnel_state["posted_count"] += 1
+                _free_funnel_state["posted_symbols"].append(sym)
+                _free_funnel_state["last_posted_at"] = dt.datetime.now(IST).strftime("%H:%M:%S IST")
+                _free_funnel_state["last_message"] = msg
+                if not force_one and posted_now >= 1:
+                    break
+
+        return {"posted": posted_now, "daily_count": _free_funnel_state["posted_count"], "limit": FREE_CHANNEL_DAILY_LIMIT}
+
+
 def run_institutional_orb_scan():
     t_now = dt.datetime.now(IST)
     snapshots = []
@@ -2714,10 +2975,17 @@ def run_institutional_orb_scan():
     except Exception:
         pass
 
-    # Fallback if SmartAPI session is offline so UI never renders blank
     if not snapshots:
-        from orb_moneyflow_scanner import _build_realistic_stock_snapshot
-        snapshots = [_build_realistic_stock_snapshot(sym) for sym in NIFTY_TOP_20]
+        return {
+            "as_of_ist": t_now.strftime("%Y-%m-%d %H:%M:%S IST"),
+            "live_data_only": True,
+            "total_scanned": 0,
+            "qualified_count": 0,
+            "pick_count": 0,
+            "setups": [],
+            "money_flow": {"top5_longs": [], "top5_shorts": []},
+            "message": "Live Angel One SmartAPI market data unavailable right now (no demo/simulated fallback)."
+        }
 
     qualified = []
     for s in snapshots:
@@ -2727,6 +2995,13 @@ def run_institutional_orb_scan():
 
     qualified.sort(key=lambda x: (x["quality_score"], x["flow_score"]), reverse=True)
     by_flow = sorted(snapshots, key=lambda x: x["flow_score"], reverse=True)
+
+    mins_now = t_now.hour * 60 + t_now.minute
+    if t_now.weekday() < 5 and (555 <= mins_now <= 930):
+        try:
+            publish_free_channel_high_score_alerts(qualified, force_one=False)
+        except Exception:
+            pass
 
     return {
         "as_of_ist": t_now.strftime("%Y-%m-%d %H:%M:%S IST"),
@@ -2766,6 +3041,139 @@ def health():
 
 
 
+
+@app.get("/api/public/showcase")
+def public_landing_showcase():
+    """
+    Public endpoint (no login required) powering the SaaS Landing Page:
+    - Returns live/recent verified Trade Log track record & accuracy metrics
+    - Returns 3 live market preview setups (blurred/delayed strikes for non-subscribers)
+    - Returns all 4 pricing plans + 2-Day Free Trial availability
+    """
+    with _trade_log_lock:
+        analytics = _compute_trade_log_analytics(_trade_log_entries)
+
+    with _sub_db_lock:
+        conn = sqlite3.connect(SUB_DB_PATH)
+        active_subs = conn.execute("SELECT COUNT(*) FROM subscribers WHERE status = 'ACTIVE'").fetchone()[0]
+        conn.close()
+
+    # Sample live preview setups for landing page showcase
+    sample_previews = [
+        {
+            "symbol": "RELIANCE",
+            "category": "±10% Short Strangle",
+            "highlight": "+4.85% Monthly ROI",
+            "margin_tag": "1-Lot Margin: ~₹1.48L",
+            "status": "ACTIVE SETUP"
+        },
+        {
+            "symbol": "NTPC",
+            "category": "Budget Strangle (≤₹1L)",
+            "highlight": "+6.20% Monthly ROI",
+            "margin_tag": "1-Lot Margin: ~₹96,750",
+            "status": "HIGH ROI PICK"
+        },
+        {
+            "symbol": "ICICIBANK",
+            "category": "5-Min ORB + Futures OI",
+            "highlight": "Quality Score: 92/100 (PICK)",
+            "margin_tag": "T1 Hit • SL Trailed to Cost",
+            "status": "90+ PICK"
+        }
+    ]
+
+    return {
+        "plans": list(SUBSCRIPTION_PLANS.values()),
+        "upi_id": UPI_ID,
+        "razorpay_enabled": bool(RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET),
+        "track_record": {
+            "win_rate_pct": analytics["totals"]["win_rate_pct"],
+            "avg_roi_pct": analytics["totals"]["avg_roi_pct"],
+            "closed_trades": analytics["totals"]["closed_trades"],
+            "recent_trades": analytics["entries"][:4],
+        },
+        "sample_previews": sample_previews,
+        "community_count": int(active_subs),
+    }
+
+
+@app.post("/api/subscription/free-trial")
+def claim_two_day_free_trial(data: dict):
+    """
+    Issues an instant 2-Day (48-Hour) Free Trial License Key (`ALPHA-...`) once per mobile number.
+    Optionally links their Telegram Chat ID immediately and sends a welcome alert!
+    """
+    name = str(data.get("name", "")).strip()
+    phone = "".join(ch for ch in str(data.get("phone", "")) if ch.isdigit())
+    tg_chat_id = str(data.get("telegram_chat_id", "")).strip()
+
+    if len(name) < 2:
+        raise HTTPException(422, "Kripya apna poora naam (Full Name) darj karein.")
+    if len(phone) < 10:
+        raise HTTPException(422, "Kripya 10-digit WhatsApp / Mobile Number darj karein.")
+    phone_10 = phone[-10:]
+
+    with _sub_db_lock:
+        conn = sqlite3.connect(SUB_DB_PATH)
+        existing = conn.execute(
+            "SELECT license_key, claimed_at FROM trial_claims WHERE phone = ?",
+            (phone_10,)
+        ).fetchone()
+        if existing:
+            conn.close()
+            raise HTTPException(
+                400,
+                f"Is mobile number ({phone_10}) par pehle hi Free Trial ({existing[0]}) liya ja chuka hai. Kripya ₹500 Weekly ya ₹2,000 Monthly plan chunein."
+            )
+        conn.close()
+
+    sub = _create_subscriber_record(
+        name=name,
+        phone=phone_10,
+        email="",
+        amount=0.0,
+        payment_ref="FREE-TRIAL-48H",
+        days=2,
+        plan_name="2-Day Free Trial (48 Hours)",
+    )
+
+    now_str = dt.datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+    with _sub_db_lock:
+        conn = sqlite3.connect(SUB_DB_PATH)
+        conn.execute(
+            "INSERT INTO trial_claims (phone, name, license_key, claimed_at) VALUES (?, ?, ?, ?)",
+            (phone_10, name, sub["license_key"], now_str)
+        )
+        if tg_chat_id and tg_chat_id.lstrip("-").isdigit():
+            conn.execute(
+                "UPDATE subscribers SET telegram_chat_id = ? WHERE license_key = ?",
+                (tg_chat_id, sub["license_key"])
+            )
+        conn.commit()
+        conn.close()
+
+    # Notify Admin on Telegram
+    send_telegram_raw(
+        f"🆓 *NEW 2-DAY FREE TRIAL ACTIVATED*\n"
+        f"👤 Name: `{name}` | Mobile: `{phone_10}`\n"
+        f"🔑 Trial Key: `{sub['license_key']}` (Valid 48 hrs)"
+    )
+
+    # Send welcome alert to subscriber's Telegram if provided
+    if tg_chat_id and tg_chat_id.lstrip("-").isdigit():
+        send_telegram_raw(
+            f"🎉 *Welcome to AlphaOption Pro (2-Day Free Trial)!*\n"
+            f"👤 Name: `{name}`\n"
+            f"🔑 Your Trial Key: `{sub['license_key']}`\n"
+            f"⏳ Valid Till: `{sub['expires_at']}`\n"
+            f"📡 Aapka Telegram bhi jud gaya hai — live market signals yahin milenge!",
+            target_chat_id=tg_chat_id
+        )
+
+    return {"status": "ok", "subscription": sub}
+
+
 @app.get("/api/subscription/config")
 def subscription_public_config():
     """Public pricing & multi-plan config for the Subscription Modal."""
@@ -2775,6 +3183,44 @@ def subscription_public_config():
         "razorpay_enabled": bool(RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET),
         "razorpay_key_id": RAZORPAY_KEY_ID,
         "upi_id": UPI_ID,
+    }
+
+
+
+@app.post("/api/subscription/telegram")
+def save_subscriber_telegram_chat_id(data: dict, x_key: str = Header(default="")):
+    """Allows any active subscriber (or Admin) to link their own Telegram Chat ID and receive a test confirmation alert."""
+    info = _verify_access(x_key)
+    chat_id = str(data.get("telegram_chat_id", "")).strip()
+    if chat_id and not (chat_id.lstrip("-").isdigit() and len(chat_id) >= 5):
+        raise HTTPException(422, "Valid numeric Telegram Chat ID daalein (jaise 1048293756 ya -1002194837261)")
+
+    if info.get("role") == "SUBSCRIBER":
+        lic_key = info["license_key"]
+        with _sub_db_lock:
+            conn = sqlite3.connect(SUB_DB_PATH)
+            conn.execute(
+                "UPDATE subscribers SET telegram_chat_id = ? WHERE license_key = ?",
+                (chat_id, lic_key)
+            )
+            conn.commit()
+            conn.close()
+
+    test_sent = False
+    if chat_id:
+        test_sent = send_telegram_raw(
+            f"✅ *AlphaOption Pro Telegram Connected!*\n"
+            f"👤 Subscriber: `{info.get('name', 'Member')}`\n"
+            f"🆔 Chat ID: `{chat_id}`\n"
+            f"📡 Ab aapko sabhi Live F&O Breakouts, ORB Setups, Mean Reversion Signals aur Morning Brief seedhe isi Telegram par milenge!",
+            target_chat_id=chat_id
+        )
+
+    return {
+        "status": "ok",
+        "telegram_chat_id": chat_id,
+        "test_sent": test_sent,
+        "bot_configured": bool(TELEGRAM_TOKEN),
     }
 
 
@@ -2903,7 +3349,8 @@ def admin_list_subscribers(x_key: str = Header(default="")):
             {
                 "license_key": r[0], "name": r[1], "phone": r[2], "email": r[3],
                 "plan_name": r[4], "amount_paid": r[5], "payment_ref": r[6],
-                "status": r[7], "created_at": r[8], "expires_at": r[9], "last_used_at": r[10]
+                "status": r[7], "created_at": r[8], "expires_at": r[9], "last_used_at": r[10],
+                "telegram_chat_id": r[11] if len(r) > 11 else ""
             }
             for r in conn.execute("SELECT * FROM subscribers ORDER BY created_at DESC").fetchall()
         ]
@@ -2959,6 +3406,31 @@ def admin_create_subscriber_key(data: dict, x_key: str = Header(default="")):
             conn.close()
 
     return {"status": "ok", "subscription": sub}
+
+
+
+
+@app.post("/api/admin/free-funnel-post")
+def admin_trigger_free_funnel_post(x_key: str = Header(default="")):
+    """Admin endpoint to inspect or push a 90+ PICK funnel post to the Free Telegram Channel."""
+    _verify_access(x_key, admin_only=True)
+    _reset_free_funnel_if_new_day()
+    data = run_institutional_orb_scan()
+    res = publish_free_channel_high_score_alerts(data.get("setups") or [], force_one=True)
+    return {
+        "status": "ok",
+        "free_channel_configured": bool(FREE_TELEGRAM_CHANNEL_ID),
+        "funnel_state": dict(_free_funnel_state),
+        "result": res,
+    }
+
+
+@app.post("/api/admin/backup-now")
+def admin_trigger_backup_now(x_key: str = Header(default="")):
+    """Admin-only endpoint to immediately push a full subscriber & revenue backup to Admin Telegram."""
+    _verify_access(x_key, admin_only=True)
+    res = generate_and_send_subscriber_backup(force_now=True)
+    return {"status": "ok", **res}
 
 
 @app.post("/api/admin/toggle-key")
@@ -3098,21 +3570,25 @@ def live_strangles_tracker(payload: dict = None, x_key: str = Header(default="")
 
 @app.api_route("/api/trade-log", methods=["GET", "POST"])
 def get_trade_log(payload: dict = None, x_key: str = Header(default="")):
-    _verify_access(x_key)
-    with _trade_log_lock:
-        if payload and isinstance(payload, dict) and "client_entries" in payload:
-            client_list = payload.get("client_entries") or []
-            existing_ids = {e["id"] for e in _trade_log_entries}
-            for item in client_list:
-                if isinstance(item, dict) and item.get("id") and item["id"] not in existing_ids:
-                    _trade_log_entries.insert(0, item)
-                    existing_ids.add(item["id"])
-        return _compute_trade_log_analytics(_trade_log_entries)
+    info = _verify_access(x_key)
+    entries = _load_entries_for_user(info)
+    if payload and isinstance(payload, dict) and "client_entries" in payload:
+        client_list = payload.get("client_entries") or []
+        existing_ids = {e["id"] for e in entries}
+        for item in client_list:
+            if isinstance(item, dict) and item.get("id") and item["id"] not in existing_ids:
+                entries.insert(0, item)
+                existing_ids.add(item["id"])
+                _save_entry_for_user(info, item)
+    res = _compute_trade_log_analytics(entries)
+    res["user_role"] = info.get("role", "SUBSCRIBER")
+    res["user_name"] = info.get("name", "")
+    return res
 
 
 @app.post("/api/trade-log/add")
 def add_trade_log_entry(data: dict, x_key: str = Header(default="")):
-    _verify_access(x_key)
+    info = _verify_access(x_key)
     sym = str(data.get("symbol", "")).strip().upper()
     strategy = str(data.get("strategy", "Short Strangle")).strip()
     if not sym:
@@ -3126,28 +3602,29 @@ def add_trade_log_entry(data: dict, x_key: str = Header(default="")):
     roi_pct = round((realized_pnl / margin_used) * 100, 2) if margin_used > 0 else 0.0
     today_str = dt.date.today().isoformat()
 
-    with _trade_log_lock:
-        new_id = f"TL-{dt.date.today().year}-{str(len(_trade_log_entries) + 1).zfill(3)}"
-        entry = {
-            "id": new_id,
-            "symbol": sym,
-            "strategy": strategy,
-            "expiry": str(data.get("expiry") or today_str).upper(),
-            "entry_date": str(data.get("entry_date") or today_str),
-            "exit_date": str(data.get("exit_date") or today_str),
-            "lot_size": lot_size,
-            "pe_leg": str(data.get("pe_leg") or "-"),
-            "ce_leg": str(data.get("ce_leg") or "-"),
-            "net_credit": round(net_credit, 2),
-            "exit_debit": round(exit_debit, 2),
-            "realized_pnl": realized_pnl,
-            "margin_used": round(margin_used, 2),
-            "roi_pct": roi_pct,
-            "status": "WIN" if realized_pnl >= 0 else "LOSS",
-            "notes": str(data.get("notes") or "Logged via Web Dashboard"),
-        }
-        _trade_log_entries.insert(0, entry)
-        analytics = _compute_trade_log_analytics(_trade_log_entries)
+    existing = _load_entries_for_user(info)
+    new_id = f"TL-{dt.date.today().year}-{str(len(existing) + 1).zfill(3)}-{secrets.token_hex(2).upper()}"
+    entry = {
+        "id": new_id,
+        "symbol": sym,
+        "strategy": strategy,
+        "expiry": str(data.get("expiry") or today_str).upper(),
+        "entry_date": str(data.get("entry_date") or today_str),
+        "exit_date": str(data.get("exit_date") or today_str),
+        "lot_size": lot_size,
+        "pe_leg": str(data.get("pe_leg") or "-"),
+        "ce_leg": str(data.get("ce_leg") or "-"),
+        "net_credit": round(net_credit, 2),
+        "exit_debit": round(exit_debit, 2),
+        "realized_pnl": realized_pnl,
+        "margin_used": round(margin_used, 2),
+        "roi_pct": roi_pct,
+        "status": "WIN" if realized_pnl >= 0 else "LOSS",
+        "notes": str(data.get("notes") or "Logged via Web Dashboard"),
+    }
+    _save_entry_for_user(info, entry)
+    updated_entries = _load_entries_for_user(info)
+    analytics = _compute_trade_log_analytics(updated_entries)
 
     return {"status": "ok", "entry": entry, "analytics": analytics}
 
@@ -3155,7 +3632,7 @@ def add_trade_log_entry(data: dict, x_key: str = Header(default="")):
 @app.post("/api/live-strangles/close-to-log")
 def close_strangle_to_trade_log(data: dict, x_key: str = Header(default="")):
     """1-Click Close & Move Position: Closes a Live Strangle Guard position and records it in Trade_Log."""
-    _verify_access(x_key)
+    info = _verify_access(x_key)
 
     sym = str(data.get("symbol", "")).strip().upper()
     expiry = str(data.get("expiry", "")).strip().upper()
@@ -3176,28 +3653,28 @@ def close_strangle_to_trade_log(data: dict, x_key: str = Header(default="")):
         global _manual_strangles
         _manual_strangles = [x for x in _manual_strangles if str(x.get("id")) != item_id]
 
-    with _trade_log_lock:
-        new_id = f"TL-{dt.date.today().year}-{str(len(_trade_log_entries) + 1).zfill(3)}"
-        entry = {
-            "id": new_id,
-            "symbol": sym,
-            "strategy": strategy,
-            "expiry": expiry,
-            "entry_date": today_str,
-            "exit_date": today_str,
-            "lot_size": lot_size,
-            "pe_leg": pe_leg,
-            "ce_leg": ce_leg,
-            "net_credit": round(net_credit, 2),
-            "exit_debit": round(exit_debit, 2),
-            "realized_pnl": realized_pnl,
-            "margin_used": round(margin_used, 2),
-            "roi_pct": roi_pct,
-            "status": "WIN" if realized_pnl >= 0 else "LOSS",
-            "notes": "1-Click Closed from Live Strangle Guard",
-        }
-        _trade_log_entries.insert(0, entry)
-        analytics = _compute_trade_log_analytics(_trade_log_entries)
+    existing = _load_entries_for_user(info)
+    new_id = f"TL-{dt.date.today().year}-{str(len(existing) + 1).zfill(3)}-{secrets.token_hex(2).upper()}"
+    entry = {
+        "id": new_id,
+        "symbol": sym,
+        "strategy": strategy,
+        "expiry": expiry,
+        "entry_date": today_str,
+        "exit_date": today_str,
+        "lot_size": lot_size,
+        "pe_leg": pe_leg,
+        "ce_leg": ce_leg,
+        "net_credit": round(net_credit, 2),
+        "exit_debit": round(exit_debit, 2),
+        "realized_pnl": realized_pnl,
+        "margin_used": round(margin_used, 2),
+        "roi_pct": roi_pct,
+        "status": "WIN" if realized_pnl >= 0 else "LOSS",
+        "notes": "1-Click Closed from Live Strangle Guard",
+    }
+    _save_entry_for_user(info, entry)
+    analytics = _compute_trade_log_analytics(_load_entries_for_user(info))
 
     return {"status": "ok", "entry": entry, "analytics": analytics}
 
