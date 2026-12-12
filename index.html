@@ -434,6 +434,75 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
   color: #ffd584; font-size: 11.5px; white-space: pre-line; line-height: 1.5;
 }
 
+
+/* Public SaaS Landing Page Showcase (Shown when not logged in) */
+.landing-wrap {
+  max-width: 1220px;
+  margin: 0 auto 28px;
+  padding: 6px 0 18px;
+}
+.hero-banner {
+  background: radial-gradient(circle at top right, rgba(56, 97, 251, 0.22), transparent 55%),
+              linear-gradient(180deg, #131a29 0%, #0d121d 100%);
+  border: 1px solid var(--border-light);
+  border-radius: 18px;
+  padding: 28px 26px;
+  margin-bottom: 20px;
+  box-shadow: 0 16px 40px rgba(0,0,0,0.45);
+}
+.hero-grid-2 {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 22px;
+  align-items: center;
+}
+@media (max-width: 880px) {
+  .hero-grid-2 { grid-template-columns: 1fr; }
+}
+.trial-card {
+  background: var(--card);
+  border: 1px solid rgba(14, 203, 129, 0.45);
+  border-radius: 14px;
+  padding: 18px;
+  box-shadow: 0 8px 28px rgba(14, 203, 129, 0.12);
+}
+.showcase-3grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+  margin-bottom: 20px;
+}
+.showcase-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+}
+.pricing-4grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+  margin-bottom: 20px;
+}
+.price-tier-card {
+  background: var(--panel);
+  border: 1px solid var(--border-light);
+  border-radius: 14px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  transition: transform 0.18s ease, border-color 0.18s ease;
+}
+.price-tier-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--accent);
+}
+.price-tier-card.featured {
+  border: 2px solid var(--accent);
+  background: linear-gradient(180deg, rgba(56, 97, 251, 0.14), var(--panel));
+}
+
 </style>
 </head>
 <body>
@@ -545,6 +614,36 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
   </div>
 </div>
 
+
+<!-- Subscriber Personal Telegram Chat ID Modal -->
+<div id="my_tg_modal" class="modal-overlay" style="display:none;z-index:10002;">
+  <div class="modal-box" style="max-width:480px;background:linear-gradient(180deg, #131a29, #0e131f);border:1px solid rgba(56, 189, 248, 0.5);">
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:14px;">
+      <div>
+        <span class="tag tag-blue">PERSONAL TELEGRAM ALERTS</span>
+        <h2 style="font-size:16.5px;font-weight:800;margin-top:4px;color:var(--ink);">📲 अपनी Telegram Chat ID जोड़ें</h2>
+      </div>
+      <button class="btn btn-outline" style="padding:4px 10px;font-size:12px;" onclick="closeMyTelegramModal()">✕ Close</button>
+    </div>
+
+    <div style="background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px;font-size:12px;color:var(--mute);margin-bottom:14px;line-height:1.6;">
+      <b style="color:var(--ink);">Chat ID कैसे निकालें? (2 आसान कदम):</b><br>
+      1️⃣ Telegram में हमारे बॉट को खोलकर <b>Start</b> (`/start`) दबाएं।<br>
+      2️⃣ Telegram में <b>@userinfobot</b> सर्च करें → <b>Start</b> दबाएं → वहाँ जो <b>Id</b> नंबर (जैसे <code>1048293756</code>) दिखे, उसे नीचे पेस्ट करके सेव करें।
+    </div>
+
+    <div style="margin-bottom:12px;">
+      <label style="display:block;font-size:11.5px;font-weight:700;color:var(--mute);margin-bottom:5px;text-transform:uppercase;">Your Telegram Chat ID</label>
+      <input type="text" id="my_tg_chat_id_input" placeholder="उदाहरण: 1048293756" style="font-family:var(--font-mono);font-size:14px;">
+    </div>
+
+    <button class="btn btn-success" id="btn_save_my_tg" style="width:100%;padding:11px;font-size:13px;" onclick="saveMyTelegramChatId()">
+      ✅ Save &amp; Send Test Alert on Telegram
+    </button>
+    <div id="my_tg_msg" style="font-size:12px;margin-top:10px;line-height:1.5;"></div>
+  </div>
+</div>
+
 <header>
   <div class="brand">
     <span class="brand-badge">PRO</span>
@@ -552,6 +651,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
   </div>
   <div class="market-status" style="gap:10px;flex-wrap:wrap;">
     <span id="sub_plan_badge" class="tag tag-warn" style="cursor:pointer;" onclick="openSubscriptionModal()">🔒 Free / Locked</span>
+    <button class="btn btn-outline" id="btn_my_tg" style="padding:5px 10px;font-size:11.5px;border-color:rgba(56,189,248,0.5);color:#38bdf8;" onclick="openMyTelegramModal()">📲 My Telegram</button>
     <button class="btn btn-success" style="padding:5px 12px;font-size:11.5px;font-weight:800;" onclick="openSubscriptionModal()">💎 Plans (₹500 – ₹9,000)</button>
     <button class="btn btn-outline" id="btn_open_admin" style="padding:5px 10px;font-size:11.5px;display:none;" onclick="switchTab('admin')">👑 Admin Panel</button>
     <button class="btn btn-outline" id="btn_logout_key" style="padding:5px 9px;font-size:11px;color:var(--danger);border-color:rgba(246,70,93,0.4);" onclick="logoutSession()" title="Lock / Logout">🚪 Lock</button>
@@ -561,6 +661,144 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
 </header>
 
 <div class="container">
+
+  <!-- PUBLIC SAAS LANDING PAGE (VISIBLE BEFORE LOGIN — NO BLOCKING POPUP ON LOAD) -->
+  <section id="public_landing_view" class="landing-wrap">
+    <div class="hero-banner">
+      <div class="hero-grid-2">
+        <div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            <span class="tag tag-safe">🇮🇳 NSE F&amp;O + MCX QUANT TERMINAL</span>
+            <span class="tag tag-blue">LIVE ANGEL ONE DATA FEED</span>
+          </div>
+          <h1 style="font-size:28px;font-weight:800;line-height:1.25;letter-spacing:-0.6px;margin-bottom:10px;color:var(--ink);">
+            Institutional Option Selling, 5m ORB &amp; Mean Reversion Scanner
+          </h1>
+          <p style="font-size:14px;color:var(--mute);line-height:1.65;margin-bottom:16px;">
+            Nifty 50 में <b>±10% Short Strangle ROI %</b>, <b>≤₹1L / ≤₹1.5L Budget Picks</b>, <b>Futures OI Build-up के साथ 5-Min ORB</b>, और <b>व्यक्तिगत Telegram अलर्ट्स</b> — सब एक ही प्रोफेशनल डैशबोर्ड पर।
+          </p>
+
+          <!-- Verified Track Record Strip -->
+          <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
+            <div style="background:var(--card);border:1px solid var(--border);padding:8px 14px;border-radius:10px;">
+              <div style="font-size:10.5px;color:var(--mute);text-transform:uppercase;font-weight:700;">Logged Strategy Win Rate</div>
+              <div id="lp_win_rate" style="font-size:18px;font-weight:800;font-family:var(--font-mono);color:var(--ok);">100%</div>
+            </div>
+            <div style="background:var(--card);border:1px solid var(--border);padding:8px 14px;border-radius:10px;">
+              <div style="font-size:10.5px;color:var(--mute);text-transform:uppercase;font-weight:700;">Avg Monthly ROI / Trade</div>
+              <div id="lp_avg_roi" style="font-size:18px;font-weight:800;font-family:var(--font-mono);color:var(--warn);">+4.93%</div>
+            </div>
+            <div style="background:var(--card);border:1px solid var(--border);padding:8px 14px;border-radius:10px;">
+              <div style="font-size:10.5px;color:var(--mute);text-transform:uppercase;font-weight:700;">Active F&amp;O Traders</div>
+              <div id="lp_traders_cnt" style="font-size:18px;font-weight:800;font-family:var(--font-mono);color:#7997fc;">48+</div>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <button class="btn" style="padding:11px 18px;font-size:13.5px;" onclick="openSubscriptionModal()">🔑 Have License Key / Admin Login</button>
+            <a href="#lp_pricing_section" class="btn btn-outline" style="padding:11px 18px;font-size:13.5px;text-decoration:none;">💎 View Plans (From ₹500)</a>
+          </div>
+        </div>
+
+        <!-- Instant 2-Day Free Trial Box (Zero Payment Required) -->
+        <div class="trial-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <span class="tag tag-safe">🎁 2-DAY FREE TRIAL (48 HRS)</span>
+            <span style="font-size:11px;color:var(--mute);font-family:var(--font-mono);">₹0 Today</span>
+          </div>
+          <h3 style="font-size:16px;font-weight:800;margin-bottom:4px;color:var(--ink);">पहले 2 दिन फ्री में लाइव मार्केट परखें</h3>
+          <p style="font-size:12px;color:var(--mute);margin-bottom:12px;">अपना नाम और मोबाइल नंबर डालें — तुरंत 48-घंटे की ट्रायल License Key मिल जाएगी।</p>
+
+          <div style="display:flex;flex-direction:column;gap:9px;margin-bottom:12px;">
+            <input type="text" id="trial_name" placeholder="आपका पूरा नाम (Full Name)">
+            <input type="tel" id="trial_phone" placeholder="10-Digit Mobile / WhatsApp Number">
+            <input type="text" id="trial_tg_id" placeholder="Telegram Chat ID (Optional — अलर्ट पाने के लिए)">
+          </div>
+
+          <button class="btn btn-success" id="btn_claim_trial" style="width:100%;padding:12px;font-size:13.5px;font-weight:800;" onclick="claimFreeTrial()">
+            🚀 Start My 2-Day Free Trial Now
+          </button>
+          <div id="trial_msg_box" style="font-size:12px;margin-top:8px;line-height:1.5;"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Live Scanner Sample Preview Cards -->
+    <div style="margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+      <h3 style="font-size:15px;font-weight:800;">📡 Live Scanner Capabilities &amp; Sample Setups</h3>
+      <span style="font-size:11.5px;color:var(--mute);">ट्रायल एक्टिवेट करते ही सभी 50 Nifty स्टॉक्स के लाइव स्ट्राइक्स अनलॉक हो जाएंगे</span>
+    </div>
+    <div id="lp_sample_grid" class="showcase-3grid"></div>
+
+    <!-- Verified Recent Closed Trades Table (Social Proof) -->
+    <div class="panel-box" style="background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:22px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:6px;">
+        <h3 style="font-size:14.5px;font-weight:800;">📒 Verified Recent Strategy Log (Short Strangle &amp; Cash-Secured Put)</h3>
+        <span class="tag tag-blue">TRANSPARENT PERFORMANCE LOG</span>
+      </div>
+      <div class="trend-table-wrap">
+        <table class="trend-table">
+          <thead>
+            <tr>
+              <th>Stock</th>
+              <th>Strategy</th>
+              <th>Strikes</th>
+              <th>Credit → Exit</th>
+              <th>Realized P&amp;L</th>
+              <th>ROI %</th>
+            </tr>
+          </thead>
+          <tbody id="lp_recent_trades_body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- 4-Tier Transparent Pricing Section -->
+    <div id="lp_pricing_section" style="margin-bottom:10px;">
+      <h3 style="font-size:16px;font-weight:800;margin-bottom:4px;">💎 Simple &amp; Transparent Subscription Plans</h3>
+      <p style="font-size:12.5px;color:var(--mute);margin-bottom:14px;">2-Day Free Trial के बाद अपनी सुविधा अनुसार कोई भी प्लान चुनें — UPI या Razorpay से तुरंत एक्टिवेशन</p>
+      <div class="pricing-4grid">
+        <div class="price-tier-card">
+          <div>
+            <span class="tag tag-blue">7 DAYS STARTER</span>
+            <div style="font-size:26px;font-weight:800;font-family:var(--font-mono);margin:10px 0 4px;">₹500 <span style="font-size:12px;color:var(--mute);font-weight:500;">/ week</span></div>
+            <p style="font-size:12px;color:var(--mute);margin-bottom:12px;">1 हफ्ते के लिए सभी प्रो स्कैनर्स और Telegram अलर्ट्स आज़माएं।</p>
+          </div>
+          <button class="btn btn-outline" style="width:100%;" onclick="selectSubPlan('WEEKLY');openSubscriptionModal();">Choose 1 Week</button>
+        </div>
+
+        <div class="price-tier-card featured">
+          <div>
+            <span class="tag tag-warn">MOST POPULAR • 30 DAYS</span>
+            <div style="font-size:26px;font-weight:800;font-family:var(--font-mono);margin:10px 0 4px;">₹2,000 <span style="font-size:12px;color:var(--mute);font-weight:500;">/ month</span></div>
+            <p style="font-size:12px;color:var(--mute);margin-bottom:12px;">पूरे 30 दिन अनलिमिटेड Nifty 50 Strangle, ORB, Mean Reversion और Personal Telegram अलर्ट्स।</p>
+          </div>
+          <button class="btn" style="width:100%;" onclick="selectSubPlan('MONTHLY');openSubscriptionModal();">Choose 1 Month</button>
+        </div>
+
+        <div class="price-tier-card">
+          <div>
+            <span class="tag tag-safe">SAVE ₹7,000 • 180 DAYS</span>
+            <div style="font-size:26px;font-weight:800;font-family:var(--font-mono);color:var(--ok);margin:10px 0 4px;">₹5,000 <span style="font-size:12px;color:var(--mute);font-weight:500;">/ 6 mo</span></div>
+            <p style="font-size:12px;color:var(--mute);margin-bottom:12px;">6 महीने की वैधता — प्रभावी मासिक खर्च केवल ₹833/महीना।</p>
+          </div>
+          <button class="btn btn-outline" style="width:100%;border-color:var(--ok);color:var(--ok);" onclick="selectSubPlan('HALF_YEAR');openSubscriptionModal();">Choose 6 Months</button>
+        </div>
+
+        <div class="price-tier-card">
+          <div>
+            <span class="tag tag-hot">BEST VALUE • SAVE ₹15,000</span>
+            <div style="font-size:26px;font-weight:800;font-family:var(--font-mono);color:var(--warn);margin:10px 0 4px;">₹9,000 <span style="font-size:12px;color:var(--mute);font-weight:500;">/ year</span></div>
+            <p style="font-size:12px;color:var(--mute);margin-bottom:12px;">पूरे 365 दिन VIP एक्सेस — प्रभावी मासिक खर्च केवल ₹750/महीना।</p>
+          </div>
+          <button class="btn btn-outline" style="width:100%;border-color:var(--warn);color:var(--warn);" onclick="selectSubPlan('YEARLY');openSubscriptionModal();">Choose 1 Year</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- LOGGED-IN APPLICATION DASHBOARD (HIDDEN UNTIL TRIAL, SUBSCRIBER KEY, OR ADMIN LOGIN) -->
+  <div id="app_dashboard_view" style="display:none;">
 
   <!-- KPI Metrics Ribbon -->
   <div class="kpi-grid">
@@ -699,17 +937,25 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
         <button type="button" onclick="toggleTabLayout()" title="Switch Vertical / Horizontal Tabs" style="background:var(--card);border:1px solid var(--border-light);color:var(--ink);border-radius:6px;padding:2px 7px;font-size:10.5px;cursor:pointer;font-weight:700;" id="btn_layout_mode">⇄ Top Bar</button>
       </div>
       <div class="tab-bar">
-        <button class="tab-btn active" id="tab_scan" onclick="switchTab('scanner')">Live Opportunities &amp; Iron Condor</button>
-        <button class="tab-btn" id="tab_orderflow" onclick="switchTab('orderflow')">🌊 Live Order Flow</button>
-        <button class="tab-btn" id="tab_top20" onclick="switchTab('top20')">📊 NIFTY 50 Strangle &amp; Buy</button>
-        <button class="tab-btn" id="tab_signals" onclick="switchTab('signals')">⚡ Intraday (VWAP + ADX)</button>
-        <button class="tab-btn" id="tab_custom" onclick="switchTab('custom')">🎯 My 15m Strategy</button>
-        <button class="tab-btn" id="tab_inst_orb" onclick="switchTab('inst_orb')">🏛️ Institutional ORB &amp; Flow</button>
-        <button class="tab-btn" id="tab_pro" onclick="switchTab('pro')">🚀 Pro Setups (ORB + NR7)</button>
-        <button class="tab-btn" id="tab_mr" onclick="switchTab('meanrev')">📉 Mean Reversion (BB+MFI)</button>
-        <button class="tab-btn" id="tab_tradelog" onclick="switchTab('tradelog')">📒 Trade Log &amp; P&amp;L</button>
-        <button class="tab-btn" id="tab_bt" onclick="switchTab('backtest')">Historical Backtester</button>
-        <button class="tab-btn" id="tab_admin" onclick="switchTab('admin')">👑 Subscribers &amp; Revenue</button>
+        <button class="tab-btn active" id="cat_btn_options" onclick="switchCategory('options')">🛡️ 1. Option Selling</button>
+        <button class="tab-btn" id="cat_btn_intraday" onclick="switchCategory('intraday')">⚡ 2. Intraday &amp; Flow</button>
+        <button class="tab-btn" id="cat_btn_swing" onclick="switchCategory('swing')">📉 3. Swing &amp; Mean Rev</button>
+        <button class="tab-btn" id="cat_btn_journal" onclick="switchCategory('journal')">📒 4. Trade Log &amp; Backtest</button>
+        <button class="tab-btn" id="cat_btn_admin" onclick="switchCategory('admin')" style="display:none;border-color:rgba(245,166,35,0.45);color:var(--warn);">👑 Admin &amp; Revenue</button>
+      </div>
+
+      <!-- Sub-tool switcher pill bar inside the active category -->
+      <div id="cat_subtools_wrap" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
+        <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--mute);margin-bottom:6px;padding:0 2px;">Active Category Tools</div>
+        <div id="cat_subtools_list" style="display:flex;flex-direction:column;gap:5px;"></div>
+      </div>
+
+      <!-- Hidden legacy tab buttons kept for compatibility with existing JS references -->
+      <div style="display:none;">
+        <button id="tab_scan"></button><button id="tab_orderflow"></button><button id="tab_top20"></button>
+        <button id="tab_signals"></button><button id="tab_custom"></button><button id="tab_inst_orb"></button>
+        <button id="tab_pro"></button><button id="tab_mr"></button><button id="tab_tradelog"></button>
+        <button id="tab_bt"></button><button id="tab_admin"></button>
       </div>
     </aside>
 
@@ -1379,7 +1625,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
           <tr>
             <th>License Key</th>
             <th>Customer</th>
-            <th>Mobile</th>
+            <th>Mobile / Telegram</th>
             <th>Plan / Paid</th>
             <th>Status</th>
             <th>Expires On</th>
@@ -1395,6 +1641,8 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
 
     </main>
   </div>
+
+  </div><!-- /#app_dashboard_view -->
 
   <!-- Legal Footer -->
   <div style="margin-top:40px;padding:16px 0;border-top:1px solid var(--border);font-size:11.5px;color:var(--mute);text-align:center;line-height:1.6;">
@@ -1446,7 +1694,67 @@ if (localStorage.getItem('alpha_tab_layout') === 'horizontal') {
   }, 0);
 }
 
+
+const CATEGORY_TOOLS = {
+  options: [
+    { tab: 'scanner', label: 'Option Chain & Iron Condor' },
+    { tab: 'top20',   label: 'Nifty 50 Strangle & Buy' }
+  ],
+  intraday: [
+    { tab: 'inst_orb',  label: '5m ORB & Money Flow' },
+    { tab: 'signals',   label: 'Intraday (VWAP + ADX)' },
+    { tab: 'custom',    label: '15m RSI + EMA25 + O=L/H' },
+    { tab: 'orderflow', label: 'Live Market Depth Flow' }
+  ],
+  swing: [
+    { tab: 'meanrev', label: 'Mean Reversion (BB + MFI)' },
+    { tab: 'pro',     label: 'Pro Setups (ORB + NR7)' }
+  ],
+  journal: [
+    { tab: 'tradelog', label: 'Trade Log & Strategy P&L' },
+    { tab: 'backtest', label: 'Option P&L Backtester' }
+  ],
+  admin: [
+    { tab: 'admin', label: 'Subscribers & Revenue' }
+  ]
+};
+
+let activeCategory = 'options';
+
+function renderSubtoolsForCategory(cat, currentTab) {
+  const listEl = $('cat_subtools_list');
+  if (!listEl) return;
+  const tools = CATEGORY_TOOLS[cat] || CATEGORY_TOOLS.options;
+  listEl.innerHTML = tools.map(item => {
+    const isAct = item.tab === currentTab;
+    return `<button type="button" onclick="switchTab('${item.tab}')" style="width:100%;text-align:left;padding:7px 10px;border-radius:7px;font-size:11.5px;font-weight:700;cursor:pointer;border:1px solid ${isAct ? 'var(--ok)' : 'var(--border)'};background:${isAct ? 'rgba(14,203,129,0.14)' : 'var(--bg)'};color:${isAct ? 'var(--ok)' : 'var(--mute)'};">${isAct ? '▸ ' : '• '}${item.label}</button>`;
+  }).join('');
+}
+
+function switchCategory(cat) {
+  activeCategory = CATEGORY_TOOLS[cat] ? cat : 'options';
+  ['options', 'intraday', 'swing', 'journal', 'admin'].forEach(c => {
+    const btn = $('cat_btn_' + c);
+    if (btn) btn.classList.toggle('active', c === activeCategory);
+  });
+  const firstTab = (CATEGORY_TOOLS[activeCategory] || CATEGORY_TOOLS.options)[0].tab;
+  renderSubtoolsForCategory(activeCategory, firstTab);
+  switchTab(firstTab);
+}
+
 function switchTab(t) {
+  activeTab = t;
+  for (const [catName, items] of Object.entries(CATEGORY_TOOLS)) {
+    if (items.some(x => x.tab === t)) {
+      activeCategory = catName;
+      ['options', 'intraday', 'swing', 'journal', 'admin'].forEach(c => {
+        const b = $('cat_btn_' + c);
+        if (b) b.classList.toggle('active', c === activeCategory);
+      });
+      renderSubtoolsForCategory(activeCategory, t);
+      break;
+    }
+  }
   activeTab = t;
   $('tab_scan').classList.toggle('active', t === 'scanner');
   $('tab_orderflow').classList.toggle('active', t === 'orderflow');
@@ -2481,10 +2789,16 @@ async function initSubscriptionSystem() {
     }
   } catch (e) {}
 
+  await loadPublicLandingData();
   if (key) {
-    await refreshSubscriptionBadge();
+    const ok = await refreshSubscriptionBadge();
+    if (ok) {
+      showAppDashboard(true);
+    } else {
+      showAppDashboard(false);
+    }
   } else {
-    setTimeout(() => openSubscriptionModal(), 800);
+    showAppDashboard(false);
   }
 }
 
@@ -2500,13 +2814,31 @@ async function refreshSubscriptionBadge() {
     const r = await fetch("/api/subscription/status", { headers: { "x-key": key } });
     if (r.ok) {
       const d = await r.json();
-      if (d.role === "ADMIN") {
+      const isAdm = d.role === "ADMIN";
+      const admCatBtn = $('cat_btn_admin');
+      if (admCatBtn) admCatBtn.style.display = isAdm ? "flex" : "none";
+      if (isAdm) {
         badge.className = "tag tag-safe";
         badge.textContent = "👑 ADMIN (UNLIMITED)";
         if (adminBtn) adminBtn.style.display = "inline-flex";
       } else {
         badge.className = "tag tag-safe";
         badge.textContent = `✅ PRO (${d.days_left}d left)`;
+        if (adminBtn) adminBtn.style.display = "none";
+      }
+      renderSubtoolsForCategory(activeCategory, activeTab);
+      const tgBtn = $('btn_my_tg');
+      if (tgBtn) {
+        if (d.telegram_chat_id) {
+          tgBtn.textContent = "📲 TG: Connected";
+          tgBtn.style.borderColor = "var(--ok)";
+          tgBtn.style.color = "var(--ok)";
+          if ($('my_tg_chat_id_input')) $('my_tg_chat_id_input').value = d.telegram_chat_id;
+        } else {
+          tgBtn.textContent = "📲 Connect Telegram";
+          tgBtn.style.borderColor = "rgba(56,189,248,0.5)";
+          tgBtn.style.color = "#38bdf8";
+        }
       }
       return true;
     } else {
@@ -2520,6 +2852,146 @@ async function refreshSubscriptionBadge() {
     }
   } catch (e) {
     return false;
+  }
+}
+
+
+
+function showAppDashboard(isLoggedIn) {
+  const lp = $('public_landing_view');
+  const appDiv = $('app_dashboard_view');
+  if (lp) lp.style.display = isLoggedIn ? 'none' : 'block';
+  if (appDiv) appDiv.style.display = isLoggedIn ? 'block' : 'none';
+}
+
+async function loadPublicLandingData() {
+  try {
+    const r = await fetch("/api/public/showcase");
+    if (!r.ok) return;
+    const d = await r.json();
+    const tr = d.track_record || {};
+    if ($('lp_win_rate') && tr.win_rate_pct != null) $('lp_win_rate').textContent = tr.win_rate_pct + "%";
+    if ($('lp_avg_roi') && tr.avg_roi_pct != null) $('lp_avg_roi').textContent = "+" + tr.avg_roi_pct + "%";
+    if ($('lp_traders_cnt') && d.community_count) $('lp_traders_cnt').textContent = d.community_count + "+";
+
+    const samples = d.sample_previews || [];
+    if ($('lp_sample_grid')) {
+      $('lp_sample_grid').innerHTML = samples.map(s => `
+        <div class="showcase-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <span style="font-size:16px;font-weight:800;font-family:var(--font-mono);">${esc(s.symbol)}</span>
+            <span class="tag tag-safe">${esc(s.status)}</span>
+          </div>
+          <div style="font-size:12px;color:var(--mute);margin-bottom:6px;">${esc(s.category)}</div>
+          <div style="font-size:14px;font-weight:800;font-family:var(--font-mono);color:var(--ok);margin-bottom:4px;">${esc(s.highlight)}</div>
+          <div style="font-size:11.5px;color:var(--warn);font-family:var(--font-mono);">${esc(s.margin_tag)}</div>
+        </div>
+      `).join('');
+    }
+
+    const recent = tr.recent_trades || [];
+    if ($('lp_recent_trades_body')) {
+      $('lp_recent_trades_body').innerHTML = recent.map(e => `
+        <tr>
+          <td style="font-weight:800;">${esc(e.symbol)}</td>
+          <td><span class="tag tag-blue">${esc(e.strategy)}</span></td>
+          <td style="font-size:11.5px;">${esc(e.pe_leg)} | ${esc(e.ce_leg)}</td>
+          <td>₹${e.net_credit} → ₹${e.exit_debit}</td>
+          <td style="color:var(--ok);font-weight:800;">+₹${Number(e.realized_pnl).toLocaleString('en-IN')}</td>
+          <td style="color:var(--warn);font-weight:700;">+${e.roi_pct}%</td>
+        </tr>
+      `).join('');
+    }
+  } catch (e) {}
+}
+
+async function claimFreeTrial() {
+  const name = ($('trial_name')?.value || "").trim();
+  const phone = ($('trial_phone')?.value || "").trim();
+  const telegram_chat_id = ($('trial_tg_id')?.value || "").trim();
+  const btn = $('btn_claim_trial');
+  const msgBox = $('trial_msg_box');
+
+  if (!name || phone.length < 10) {
+    msgBox.innerHTML = '<span style="color:var(--danger);">Kripya apna Full Name aur 10-digit Mobile Number bharein.</span>';
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = "⏳ Activating 2-Day Free Trial...";
+  msgBox.innerHTML = "";
+
+  try {
+    const r = await fetch("/api/subscription/free-trial", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, phone, telegram_chat_id })
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "Trial activation failed");
+
+    const sub = d.subscription;
+    key = sub.license_key;
+    localStorage.setItem("key", key);
+    await refreshSubscriptionBadge();
+
+    msgBox.innerHTML = `<div style="color:var(--ok);font-weight:700;padding:8px;background:var(--ok-bg);border-radius:6px;">🎉 Free Trial Active! Aapki Trial Key: <b>${esc(key)}</b> (48 Hours). Dashboard khul raha hai...</div>`;
+    setTimeout(() => {
+      showAppDashboard(true);
+      loadLiveStrangles(false);
+    }, 900);
+  } catch (e) {
+    msgBox.innerHTML = `<span style="color:var(--danger);">${esc(e.message)}</span>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "🚀 Start My 2-Day Free Trial Now";
+  }
+}
+
+function openMyTelegramModal() {
+  if (!key) {
+    openSubscriptionModal();
+    return;
+  }
+  $('my_tg_msg').innerHTML = "";
+  $('my_tg_modal').style.display = "flex";
+}
+
+function closeMyTelegramModal() {
+  $('my_tg_modal').style.display = "none";
+}
+
+async function saveMyTelegramChatId() {
+  const chatId = ($('my_tg_chat_id_input')?.value || "").trim();
+  const btn = $('btn_save_my_tg');
+  const msgBox = $('my_tg_msg');
+
+  btn.disabled = true;
+  btn.textContent = "⏳ Saving & Sending Test Alert...";
+  msgBox.innerHTML = "";
+
+  try {
+    const r = await fetch("/api/subscription/telegram", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-key": key },
+      body: JSON.stringify({ telegram_chat_id: chatId })
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "Failed to save Chat ID");
+
+    await refreshSubscriptionBadge();
+    if (d.test_sent) {
+      msgBox.innerHTML = '<div style="color:var(--ok);font-weight:700;padding:8px;background:var(--ok-bg);border-radius:6px;">🎉 Telegram जुड़ गया है! आपके Telegram पर एक कन्फर्मेशन मैसेज भेज दिया गया है।</div>';
+    } else if (chatId) {
+      msgBox.innerHTML = '<div style="color:var(--warn);font-weight:700;padding:8px;background:var(--warn-bg);border-radius:6px;">⚠️ Chat ID सेव हो गई है, लेकिन टेस्ट मैसेज नहीं गया। कृपया पहले Telegram पर बॉट को खोलकर <b>/start</b> ज़रूर दबाएं।</div>';
+    } else {
+      msgBox.innerHTML = '<span style="color:var(--mute);">Telegram Chat ID हटा दी गई है।</span>';
+    }
+  } catch (e) {
+    msgBox.innerHTML = `<span style="color:var(--danger);">${esc(e.message)}</span>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "✅ Save & Send Test Alert on Telegram";
   }
 }
 
@@ -2543,7 +3015,7 @@ function logoutSession() {
   if ($('sub_license_input')) $('sub_license_input').value = "";
   if ($('btn_open_admin')) $('btn_open_admin').style.display = "none";
   refreshSubscriptionBadge();
-  openSubscriptionModal();
+  showAppDashboard(false);
 }
 
 async function activateLicenseKey() {
@@ -2558,6 +3030,7 @@ async function activateLicenseKey() {
     $('sub_activate_msg').innerHTML = '<span style="color:var(--ok);font-weight:700;">✅ Access Activated! Loading live dashboard...</span>';
     setTimeout(() => {
       closeSubscriptionModal();
+      showAppDashboard(true);
       loadLiveStrangles(false);
     }, 700);
   }
@@ -2694,7 +3167,7 @@ Valid Till: ${s.expires_at.slice(0,10)}`);
         <tr>
           <td style="font-weight:800;color:#7997fc;">${esc(s.license_key)}</td>
           <td style="font-weight:700;">${esc(s.name)}</td>
-          <td>${esc(s.phone || '-')}</td>
+          <td>${esc(s.phone || '-')}<br><span style="font-size:10.5px;color:${s.telegram_chat_id ? 'var(--ok)' : 'var(--mute)'};">${s.telegram_chat_id ? '📲 TG: ' + esc(s.telegram_chat_id) : 'TG: Not linked'}</span></td>
           <td><span style="font-size:11px;color:var(--mute);">${esc(s.plan_name || '')}</span><br><b>₹${s.amount_paid}</b></td>
           <td>${stBadge}</td>
           <td>${esc(String(s.expires_at).slice(0, 10))}</td>
@@ -2760,6 +3233,7 @@ async function toggleSubscriberKey(license_key, action, days = 30) {
 }
 
 initSubscriptionSystem();
+renderSubtoolsForCategory('options', 'scanner');
 
 // Trade Log & Strategy P&L Analytics (Short Strangle vs Cash-Secured Put + Visual Charts)
 function toggleAddTradeLogForm() {
