@@ -1,3 +1,4 @@
+
 """Option-selling & Intraday scanner (Angel One SmartAPI) supporting NSE Equities, NFO Options, MCX Commodities (FUTCOM), Custom 15m RSI+EMA25 Strategy, 15m ORB+VWAP, NR7 & 200-EMA Pullback, Iron Condor Combo Builder, Live Order Flow Depth, ADX/VWAP Regime Filter, Bull vs Bear + Risk Manager AI Verdict, Telegram Alerts & Auto-Scanner."""
 import os, time, threading, math, json, datetime as dt, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
