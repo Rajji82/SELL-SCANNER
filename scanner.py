@@ -1,4 +1,3 @@
-
 """Option-selling & Intraday scanner (Angel One SmartAPI) supporting NSE Equities, NFO Options, MCX Commodities (FUTCOM), Custom 15m RSI+EMA25 Strategy, 15m ORB+VWAP, NR7 & 200-EMA Pullback, Iron Condor Combo Builder, Live Order Flow Depth, ADX/VWAP Regime Filter, Bull vs Bear + Risk Manager AI Verdict, Telegram Alerts & Auto-Scanner."""
 import os, time, threading, math, json, datetime as dt, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
@@ -48,8 +47,6 @@ import sqlite3, secrets, hmac, hashlib
 RAZORPAY_KEY_ID = os.getenv("RAZORPAY_KEY_ID", "")
 RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "")
 UPI_ID = os.getenv("UPI_ID", "yourname@okaxis")
-UPI_QR_URL = os.getenv("UPI_QR_URL", "/upi-qr.png").strip() or "/upi-qr.png"
-
 
 SUBSCRIPTION_PLANS = {
     "WEEKLY": {
@@ -64,7 +61,7 @@ SUBSCRIPTION_PLANS = {
         "code": "MONTHLY",
         "label": "1 Month Pro (30 Days)",
         "short_label": "Monthly (30d)",
-        "price_inr": 1800,
+        "price_inr": 2000,
         "days": 30,
         "badge": "POPULAR"
     },
@@ -92,7 +89,7 @@ def _resolve_plan(plan_code: str):
     return SUBSCRIPTION_PLANS.get(code, SUBSCRIPTION_PLANS["MONTHLY"])
 
 
-SUB_PRICE_INR = int(os.getenv("SUB_PRICE_INR", "2000"))
+SUB_PRICE_INR = int(os.getenv("SUB_PRICE_INR", "1800"))
 SUB_VALIDITY_DAYS = int(os.getenv("SUB_VALIDITY_DAYS", "30"))
 SUB_DB_PATH = os.getenv("SUB_DB_PATH", os.path.join(os.path.dirname(__file__), "subscriptions.db"))
 
@@ -108,8 +105,8 @@ def _init_sub_db():
                 name TEXT NOT NULL,
                 phone TEXT,
                 email TEXT,
-                plan_name TEXT DEFAULT 'Pro Monthly (₹1,800)',
-                amount_paid REAL DEFAULT 1800.0,
+                plan_name TEXT DEFAULT 'Pro Monthly (₹2,000)',
+                amount_paid REAL DEFAULT 2000.0,
                 payment_ref TEXT,
                 status TEXT DEFAULT 'ACTIVE',
                 created_at TEXT NOT NULL,
@@ -124,7 +121,7 @@ def _init_sub_db():
                 phone TEXT NOT NULL,
                 utr_number TEXT NOT NULL,
                 plan_code TEXT DEFAULT 'MONTHLY',
-                amount REAL DEFAULT 1800.0,
+                amount REAL DEFAULT 2000.0,
                 status TEXT DEFAULT 'PENDING',
                 license_key TEXT,
                 created_at TEXT NOT NULL
@@ -168,7 +165,7 @@ def _generate_license_key():
     return f"ALPHA-{part1}-{part2}-{part3}"
 
 
-def _create_subscriber_record(name, phone="", email="", amount=1800.0, payment_ref="MANUAL", days=30, plan_name=""):
+def _create_subscriber_record(name, phone="", email="", amount=2000.0, payment_ref="MANUAL", days=30, plan_name=""):
     now_ist = dt.datetime.now(IST)
     exp_ist = now_ist + dt.timedelta(days=days)
     lic_key = _generate_license_key()
@@ -235,7 +232,7 @@ def _verify_access(x_key: str, admin_only: bool = False):
         row = cur.fetchone()
         if not row:
             conn.close()
-            raise HTTPException(401, "Invalid License Key! Kripya sahi key daalein ya ₹1,800/month plan subscribe karein.")
+            raise HTTPException(401, "Invalid License Key! Kripya sahi key daalein ya ₹2,000/month plan subscribe karein.")
 
         name, phone, status, expires_at_str, tg_chat_id = row
         now_ist = dt.datetime.now(IST)
@@ -251,7 +248,7 @@ def _verify_access(x_key: str, admin_only: bool = False):
             conn.execute("UPDATE subscribers SET status = 'EXPIRED' WHERE license_key = ?", (token.upper(),))
             conn.commit()
             conn.close()
-            raise HTTPException(403, "Aapka 30-din ka subscription expire ho gaya hai! Kripya ₹1,800 se renew karein.")
+            raise HTTPException(403, "Aapka 30-din ka subscription expire ho gaya hai! Kripya ₹2,000 se renew karein.")
 
         days_left = max(1, (exp_dt - now_ist).days)
         conn.execute(
@@ -493,7 +490,6 @@ _orderflow_prev = {}
 _strangle_cap_cache = {"date": None, "data": {}}
 _manual_strangles = []
 _be_alert_cooldown = {}
-_be_alert_cooldown = {}
 BE_ALERT_BUFFER_PCT = float(os.getenv("BE_ALERT_BUFFER_PCT", "1.5"))
 BE_COOLDOWN_SECONDS = 1800  # 30 minutes cooldown per leg
 
@@ -681,10 +677,10 @@ def send_telegram_alert(symbol, interval, data, source="LIVE", exchange="NSE"):
     if len(_sent_alerts) > 500:
         _sent_alerts.clear()
 
-    cond_label = "🔴 BEARISH SETUP" if data["signal"] == "SELL" else "🟢 BULLISH SETUP"
-    tag = "🤖 AUTO-SCAN" if source == "AUTO" else ("🧪 TEST" if source == "TEST" else "⚡ TECH SCAN")
+    emoji = "🔴 SELL" if data["signal"] == "SELL" else "🟢 BUY"
+    tag = "🤖 AUTO-SCAN" if source == "AUTO" else ("🧪 TEST" if source == "TEST" else "⚡ SIGNAL")
     exch_badge = "🛢️ MCX" if exchange == "MCX" else "📈 NSE"
-    rating_badge = {"HIGH": "🟢 HIGH SCORE", "MEDIUM": "🟡 MODERATE", "AVOID": "🔴 HIGH RISK / CAUTION"}.get(risk_rating, risk_rating)
+    rating_badge = {"HIGH": "🟢 HIGH CONVICTION", "MEDIUM": "🟡 MEDIUM CAUTION", "AVOID": "🔴 AVOID / TRAP"}.get(risk_rating, risk_rating)
 
     if "rsi14" in data:
         ind_line = f"💰 Close: `{data.get('close')}` | EMA25: `{data.get('ema25')}` | RSI: `{data.get('rsi14')}` (`{data.get('open_relation')}`)\n"
@@ -696,15 +692,15 @@ def send_telegram_alert(symbol, interval, data, source="LIVE", exchange="NSE"):
         regime_line = f"🧭 VWAP: `{data.get('vwap', 'N/A')}` | ADX(14): `{data.get('adx14', 'N/A')}` (`{data.get('regime', '')}`)\n"
 
     msg = (
-        f"*{tag} ({exch_badge}) | {cond_label}: {symbol} ({interval}m)*\n"
-        f"📌 *Condition:* `{data.get('signal')} RULE MET` | *Score/Risk:* `{rating_badge}`\n"
+        f"*{tag} ({exch_badge}) | {emoji}: {symbol} ({interval}m)*\n"
+        f"🏅 *Rating:* `{rating_badge}`\n"
         f"🕒 Candle End: `{data.get('candle_end_ist')}`\n"
         f"{ind_line}"
         f"{regime_line}"
         f"📊 Volume Ratio: `{data.get('vol_ratio', 'N/A')}x`\n"
-        f"📏 Ref Stop Level: `{data.get('trailing_sl')}` | Ref Projection (1:2): `{data.get('target_2r')}`\n\n"
-        f"🧠 *Technical & Risk Notes:*\n{ai_note}\n\n"
-        f"⚠️ *Disclaimer:* यह केवल तकनीकी संकेतक डेटा है, कोई निवेश सलाह या कॉल नहीं। F&O ट्रेडिंग में जोखिम है।"
+        f"🛑 Trailing SL: `{data.get('trailing_sl')}`\n"
+        f"🎯 Target (1:2): `{data.get('target_2r')}`\n\n"
+        f"🧠 *Multi-Agent Debate:*\n{ai_note}"
     )
     send_telegram_raw(msg, broadcast_subscribers=True)
 
@@ -1170,7 +1166,8 @@ def _calc_bollinger_and_mfi(highs, lows, closes, vols, window=20, mfi_period=14)
 def _backtest_mean_reversion_series(opens, highs, lows, closes, vols, initial_cash=100000.0):
     """
     Runs historical backtest of the Bollinger Band (20,2) + RSI(14) + MFI(14) Mean Reversion
-    algorithm vs Buy & Hold over the fetched daily candles (~1 year).
+    algorithm vs Buy & Hold over the fetched daily candles (~1 year), including total closed
+    trades and Win Rate % (सक्सेस रेट प्रतिशत).
     """
     n = len(closes)
     if n < 30:
@@ -1178,8 +1175,12 @@ def _backtest_mean_reversion_series(opens, highs, lows, closes, vols, initial_ca
 
     cash = initial_cash
     shares = 0.0
+    entry_price = 0.0
     buy_signals = 0
     sell_signals = 0
+    closed_trades = 0
+    winning_trades = 0
+    losing_trades = 0
     in_pos = False
 
     # Buy & Hold baseline
@@ -1207,24 +1208,34 @@ def _backtest_mean_reversion_series(opens, highs, lows, closes, vols, initial_ca
                 neg_mf += rmf
         mfi = 100.0 if neg_mf == 0 else (100.0 - (100.0 / (1.0 + (pos_mf / neg_mf))))
 
-        # Video Buy Condition: Low < Lower BB AND (RSI < 30 OR MFI < 25)
+        # Buy Condition: Low < Lower BB AND (RSI < 30 OR MFI < 25)
         if lows[i] < lower_bb and (rsi < 30 or mfi < 25):
             buy_signals += 1
             if not in_pos and closes[i] > 0:
                 shares = cash / closes[i]
+                entry_price = closes[i]
                 cash = 0.0
                 in_pos = True
-        # Video Sell Condition: High > Upper BB AND (RSI > 70 OR MFI > 75)
+        # Sell / Exit Condition: High > Upper BB AND (RSI > 70 OR MFI > 75)
         elif highs[i] > upper_bb and (rsi > 70 or mfi > 75):
             sell_signals += 1
             if in_pos:
-                cash = shares * closes[i]
+                exit_price = closes[i]
+                cash = shares * exit_price
+                closed_trades += 1
+                if exit_price > entry_price:
+                    winning_trades += 1
+                else:
+                    losing_trades += 1
                 shares = 0.0
+                entry_price = 0.0
                 in_pos = False
 
     algo_final = cash + (shares * closes[-1])
     algo_return_pct = round(((algo_final - initial_cash) / initial_cash) * 100, 2)
+    bh_return_pct = round(((bh_final - initial_cash) / initial_cash) * 100, 2)
     alpha_pct = round(algo_return_pct - bh_return_pct, 2)
+    win_rate_pct = round((winning_trades / closed_trades) * 100, 1) if closed_trades > 0 else 0.0
 
     return {
         "algo_return_pct": algo_return_pct,
@@ -1233,8 +1244,11 @@ def _backtest_mean_reversion_series(opens, highs, lows, closes, vols, initial_ca
         "outperforms_bh": algo_return_pct > bh_return_pct,
         "buy_signals_count": buy_signals,
         "sell_signals_count": sell_signals,
+        "closed_trades": closed_trades,
+        "winning_trades": winning_trades,
+        "losing_trades": losing_trades,
+        "win_rate_pct": win_rate_pct,
     }
-
 
 def evaluate_mean_reversion_strategy(a, rows, sym):
     """
@@ -1302,6 +1316,75 @@ def evaluate_mean_reversion_strategy(a, rows, sym):
     }
 
 
+def _backtest_swing_nr7_series(highs, lows, closes, horizon_days=5):
+    """
+    Calculates 1-year historical win rate % (सक्सेस रेट प्रतिशत) over daily candles
+    for:
+    1) 200-EMA Pullback (Bullish pullback: Close > EMA200 & 38 <= RSI14 <= 48, forward return over horizon_days > 0;
+       Bearish pullback: Close < EMA200 & 52 <= RSI14 <= 62, forward return over horizon_days < 0)
+    2) NR7 Squeeze (Narrowest range of last 7 days, measured by whether next horizon_days
+       max/min range expands beyond NR7 candle high/low)
+    """
+    n = len(closes)
+    if n < 25 or len(highs) != n or len(lows) != n:
+        return {
+            "ema200_pullback": {"trades": 0, "wins": 0, "win_rate_pct": 0.0},
+            "nr7_squeeze": {"trades": 0, "wins": 0, "win_rate_pct": 0.0},
+            "overall_win_rate_pct": 0.0,
+        }
+
+    ema200_trades = 0
+    ema200_wins = 0
+    nr7_trades = 0
+    nr7_wins = 0
+
+    for i in range(20, n - horizon_days):
+        sub_c = closes[:i + 1]
+        e200 = _calc_ema_last(sub_c, min(200, len(sub_c))) or 0.0
+        rsi = _calc_wilder_rsi(sub_c, 14) or 50.0
+        c_now = closes[i]
+        fut_c = closes[i + horizon_days]
+
+        if e200 > 0 and c_now > 0:
+            if c_now > e200 and 38.0 <= rsi <= 48.0:
+                ema200_trades += 1
+                if fut_c > c_now:
+                    ema200_wins += 1
+            elif c_now < e200 and 52.0 <= rsi <= 62.0:
+                ema200_trades += 1
+                if fut_c < c_now:
+                    ema200_wins += 1
+
+        if i >= 6:
+            rng_window = [highs[k] - lows[k] for k in range(i - 6, i + 1)]
+            if rng_window[-1] == min(rng_window):
+                nr7_trades += 1
+                fut_highs = max(highs[i + 1:i + 1 + horizon_days])
+                fut_lows = min(lows[i + 1:i + 1 + horizon_days])
+                if fut_highs > highs[i] or fut_lows < lows[i]:
+                    nr7_wins += 1
+
+    ema200_wr = round((ema200_wins / ema200_trades) * 100, 1) if ema200_trades > 0 else 0.0
+    nr7_wr = round((nr7_wins / nr7_trades) * 100, 1) if nr7_trades > 0 else 0.0
+    tot_trades = ema200_trades + nr7_trades
+    tot_wins = ema200_wins + nr7_wins
+    overall_wr = round((tot_wins / tot_trades) * 100, 1) if tot_trades > 0 else 0.0
+
+    return {
+        "ema200_pullback": {
+            "trades": ema200_trades,
+            "wins": ema200_wins,
+            "win_rate_pct": ema200_wr,
+        },
+        "nr7_squeeze": {
+            "trades": nr7_trades,
+            "wins": nr7_wins,
+            "win_rate_pct": nr7_wr,
+        },
+        "overall_win_rate_pct": overall_wr,
+    }
+
+
 def get_technical_and_vol_stats(a, rows, sym):
     today = dt.date.today()
     if sym in _historical_cache and _historical_cache[sym]["date"] == today:
@@ -1359,6 +1442,9 @@ def get_technical_and_vol_stats(a, rows, sym):
                 "prev_high": round(highs[-1], 2),
                 "prev_low": round(lows[-1], 2),
                 "last_close": round(closes[-1], 2),
+                "highs": highs,
+                "lows": lows,
+                "closes": closes,
                 "min_iv": min_v,
                 "max_iv": max_v,
                 "series": sorted(hv_series),
@@ -2886,6 +2972,32 @@ def _evaluate_inst_orb_candidate(snap, t_now):
 FREE_TELEGRAM_CHANNEL_ID = os.getenv("FREE_TELEGRAM_CHANNEL_ID", "").strip()
 FREE_CHANNEL_DAILY_LIMIT = int(os.getenv("FREE_CHANNEL_DAILY_LIMIT", "2"))
 ALPHA_PRO_WEBSITE_URL = os.getenv("ALPHA_PRO_WEBSITE_URL", "https://sell-scanner.onrender.com/").strip()
+GSHEET_WEBHOOK_URL = os.getenv("GSHEET_WEBHOOK_URL", "").strip()
+
+
+def _push_to_gsheet_webhook(payload_dict):
+    if not GSHEET_WEBHOOK_URL:
+        return False
+    try:
+        data = json.dumps(payload_dict).encode("utf-8")
+        req = urllib.request.Request(GSHEET_WEBHOOK_URL, data=data, headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=8)
+        return True
+    except Exception as e:
+        print(f"GSheet webhook error: {e}")
+        return False
+
+def _sync_rows_to_gsheet(tab_name: str, rows_list: list, source_tag: str = "scanner.py"):
+    if not GSHEET_WEBHOOK_URL or not rows_list:
+        return False
+    return _push_to_gsheet_webhook({
+        "tab": tab_name,
+        "timestamp": dt.datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST"),
+        "source": source_tag,
+        "rows": rows_list,
+    })
+
+
 
 _free_funnel_lock = threading.Lock()
 _free_funnel_state = {
@@ -2915,12 +3027,11 @@ def _format_free_channel_pick_message(pick):
     t2 = pick.get("t2")
     oi_txt = f"{pick.get('fut_oi_pct', 0):+.2f}% ({pick.get('oi_buildup', 'OI')})"
     return (
-        f"📊 *TECHNICAL SCANNER ALERT (Score {score}/100) — {sym}*\n"
-        f"⚙️ *Rule Triggered:* `{strat}` | *Spot:* `₹{pick.get('ltp')}`\n"
-        f"📍 *Ref Level:* `₹{entry}` | *Ref SL:* `₹{sl}`\n"
-        f"📐 *Ref T1:* `₹{t1}` | *Ref T2:* `₹{t2}`\n"
+        f"🔥 *FREE CHANNEL HIGH-SCORE PICK ({score}/100) — {sym}*\n"
+        f"⚡ *Setup:* `{strat}` | *Spot:* `₹{pick.get('ltp')}`\n"
+        f"🎯 *Entry:* `₹{entry}` | *SL:* `₹{sl}`\n"
+        f"🏁 *T1:* `₹{t1}` | *T2:* `₹{t2}`\n"
         f"📈 *Futures OI:* `{oi_txt}`\n\n"
-        f"⚠️ *Disclaimer:* केवल शैक्षिक व तकनीकी विश्लेषण के लिए; निवेश सलाह/कॉल नहीं। F&O में जोखिम है।\n"
         f"👉 *बाकी सभी 15 सेटअप्स और लाइव स्ट्रैंगल डेटा के लिए AlphaOption Pro पर जाएं:*\n"
         f"🔗 {ALPHA_PRO_WEBSITE_URL}"
     )
@@ -2999,6 +3110,12 @@ def run_institutional_orb_scan():
 
     qualified.sort(key=lambda x: (x["quality_score"], x["flow_score"]), reverse=True)
     by_flow = sorted(snapshots, key=lambda x: x["flow_score"], reverse=True)
+
+    if GSHEET_WEBHOOK_URL and qualified:
+        try:
+            _push_to_gsheet_webhook({"tab": "ORB_&_PD_Breakout", "as_of": t_now.strftime("%Y-%m-%d %H:%M:%S IST"), "rows": qualified})
+        except Exception:
+            pass
 
     mins_now = t_now.hour * 60 + t_now.minute
     if t_now.weekday() < 5 and (555 <= mins_now <= 930):
@@ -3090,7 +3207,6 @@ def public_landing_showcase():
     return {
         "plans": list(SUBSCRIPTION_PLANS.values()),
         "upi_id": UPI_ID,
-        "upi_qr_url": UPI_QR_URL,
         "razorpay_enabled": bool(RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET),
         "track_record": {
             "win_rate_pct": analytics["totals"]["win_rate_pct"],
@@ -3129,7 +3245,7 @@ def claim_two_day_free_trial(data: dict):
             conn.close()
             raise HTTPException(
                 400,
-                f"Is mobile number ({phone_10}) par pehle hi Free Trial ({existing[0]}) liya ja chuka hai. Kripya ₹500 Weekly ya ₹1,800 Monthly plan chunein."
+                f"Is mobile number ({phone_10}) par pehle hi Free Trial ({existing[0]}) liya ja chuka hai. Kripya ₹500 Weekly ya ₹2,000 Monthly plan chunein."
             )
         conn.close()
 
@@ -3796,6 +3912,12 @@ def stock_signals(
             result.update(signal="UNAVAILABLE", status="Could not fetch candles")
         results.append(result)
 
+    if GSHEET_WEBHOOK_URL and results:
+        try:
+            _sync_rows_to_gsheet("15m_Strategy_&_VWAP", results, "custom_strategy_scan")
+        except Exception:
+            pass
+
     return {"as_of_ist": now.isoformat(timespec="seconds"), "results": results}
 
 
@@ -3953,6 +4075,12 @@ def pro_strategies_scan(
                 if action_bias == "NEUTRAL":
                     action_bias = "NR7 BREAKOUT"
 
+            swing_bt = _backtest_swing_nr7_series(
+                stats.get("highs") or [],
+                stats.get("lows") or [],
+                stats.get("closes") or [],
+                horizon_days=5,
+            )
             swing_results.append({
                 "symbol": symbol,
                 "exchange": exchange,
@@ -3965,10 +4093,17 @@ def pro_strategies_scan(
                 "prev_low": stats.get("prev_low", 0.0),
                 "action_bias": action_bias,
                 "setup_tags": setup_tags,
+                "swing_backtest": swing_bt,
             })
         except Exception:
             reset_session()
             orb_results.append({"symbol": symbol, "signal": "UNAVAILABLE", "status": "Fetch error"})
+
+    if GSHEET_WEBHOOK_URL and swing_results:
+        try:
+            _sync_rows_to_gsheet("Swing_NR7_&_200EMA", swing_results, "pro_strategies_scan")
+        except Exception:
+            pass
 
     return {
         "as_of_ist": now.isoformat(timespec="seconds"),
@@ -4092,15 +4227,6 @@ def live_order_flow(symbols: str = "RELIANCE,SBIN,HDFCBANK,CRUDEOIL,NATURALGAS",
     return {"as_of_ist": now_ist.strftime("%H:%M:%S"), "results": results}
 
 
-
-@app.get("/upi-qr.png")
-def upi_qr_image():
-    qr_path = os.path.join(os.path.dirname(__file__), "upi-qr.png")
-    if os.path.exists(qr_path):
-        return FileResponse(qr_path)
-    raise HTTPException(404, "UPI QR image not uploaded yet")
-
-
 @app.get("/")
 def home():
     return FileResponse(os.path.join(os.path.dirname(__file__), "index.html"))
@@ -4156,11 +4282,10 @@ def api_orb_telegram_alert(payload: dict, x_key: str = Header(default="")):
         )
     elif top:
         msg = (
-            f"⚡ *TECHNICAL RULE MATCH [{top['primary_strategy']}]: {top['symbol']}*\n"
-            f"🏅 Scanner Score: `{top['quality_score']}/100` ({top['badge_label']})\n"
-            f"💰 Ref Level: `₹{top['entry']}` | Ref SL: `₹{top['initial_sl']}` | Ref T1: `₹{top['t1']}` | Ref T2: `₹{top['t2']}`\n"
-            f"📈 OI: `{top['fut_oi_pct']:+.2f}%` ({top['oi_buildup']}) | Flow: `{top['flow_score']:+d}`\n"
-            f"⚠️ *Disclaimer:* केवल तकनीकी विश्लेषण/डेटा के लिए; कोई सलाह या कॉल नहीं।"
+            f"⚡ *ENTRY TRIGGERED [{top['primary_strategy']}]: {top['symbol']}*\n"
+            f"🏅 Quality Score: `{top['quality_score']}/100` ({top['badge_label']})\n"
+            f"💰 Entry: `₹{top['entry']}` | SL: `₹{top['initial_sl']}` | T1: `₹{top['t1']}` | T2: `₹{top['t2']}`\n"
+            f"📈 OI: `{top['fut_oi_pct']:+.2f}%` ({top['oi_buildup']}) | Flow: `{top['flow_score']:+d}`"
         )
     else:
         msg = "✅ AlphaOption Institutional ORB Scanner Telegram Webhook Connected!"
