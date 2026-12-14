@@ -1211,7 +1211,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
       <div style="display:none;">
         <button id="tab_scan"></button><button id="tab_orderflow"></button><button id="tab_top20"></button>
         <button id="tab_signals"></button><button id="tab_custom"></button><button id="tab_inst_orb"></button>
-        <button id="tab_pro"></button><button id="tab_mr"></button><button id="tab_tradelog"></button>
+        <button id="tab_vcp_flow"></button><button id="tab_pro"></button><button id="tab_mr"></button><button id="tab_tradelog"></button>
         <button id="tab_bt"></button><button id="tab_admin"></button>
       </div>
     </aside>
@@ -1559,6 +1559,34 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     <div id="inst_board_grid" class="cards-grid"></div>
   </div>
 
+  <!-- TAB 5.8: DEDICATED VCP SCANNER & ORDER-FLOW SIGNALS (DELTA FLIP • DELTA STACKING • ABSORPTION) -->
+  <div id="view_vcp_flow" style="display:none;">
+    <div class="toolbar" style="justify-content:space-between;align-items:center;">
+      <div>
+        <h3 style="font-size:15px;font-weight:800;">🔥 VCP Breakout Scanner &amp; Institutional Order-Flow Signals</h3>
+        <p style="font-size:12px;color:var(--mute);">
+          स्पष्ट <b>BUY / SELL / WAIT</b> सिग्नल के साथ <b>Delta Flip, Delta Stacking, Absorption</b> और <b>VCP (V1 → V2 → V3)</b>
+        </p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;flex:1 1 340px;justify-content:flex-end;">
+        <input type="text" id="vcpf_syms" value="RELIANCE,SBIN,INFY,HDFCBANK,TCS,ICICIBANK,LT" style="max-width:340px;" placeholder="NSE symbols...">
+        <button class="btn btn-success" id="btn_vcpf" onclick="loadVcpAndOrderFlowHub()">⚡ Scan VCP + Order Flow</button>
+      </div>
+    </div>
+
+    <div id="vcpf_status" style="font-size:12px;color:var(--mute);margin-bottom:12px;font-family:var(--font-mono);"></div>
+
+    <h4 style="font-size:13.5px;font-weight:800;color:var(--ink);margin-bottom:10px;">📊 1. Order Flow Action Signals (Delta Flip • Delta Stacking • Absorption)</h4>
+    <div id="vcpf_of_grid" class="of-grid" style="margin-bottom:22px;">
+      <div style="color:var(--mute);padding:16px;">"Scan VCP + Order Flow" दबाएं...</div>
+    </div>
+
+    <h4 style="font-size:13.5px;font-weight:800;color:var(--ink);margin-bottom:10px;">📐 2. VCP Contraction Scanner (V1 → V2 → V3 + Volume Dry-Up + Pivot High)</h4>
+    <div id="vcpf_vcp_grid" class="cards-grid">
+      <div style="color:var(--mute);padding:16px;">"Scan VCP + Order Flow" दबाएं...</div>
+    </div>
+  </div>
+
   <!-- TAB 6: PRO SETUPS (15m ORB + VWAP BREAKOUT & 200-EMA PULLBACK + NR7 SQUEEZE) -->
   <div id="view_pro" style="display:none;">
     <div class="toolbar">
@@ -1609,7 +1637,8 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
           <thead>
             <tr>
               <th>Symbol</th>
-              <th>Setup Badge</th>
+              <th>Setup &amp; VCP Signal</th>
+              <th>1-Yr Win Rate %</th>
               <th>Close (₹)</th>
               <th>Daily 200-EMA</th>
               <th>Daily RSI(14)</th>
@@ -1991,8 +2020,9 @@ const CATEGORY_TOOLS = {
     { tab: 'orderflow', label: 'Live Market Depth Flow' }
   ],
   swing: [
-    { tab: 'meanrev', label: 'Mean Reversion (BB + MFI)' },
-    { tab: 'pro',     label: 'Pro Setups (ORB + NR7)' }
+    { tab: 'vcp_flow', label: '🔥 VCP & Order-Flow Hub' },
+    { tab: 'meanrev',  label: 'Mean Reversion (BB + MFI)' },
+    { tab: 'pro',      label: 'Pro Setups (ORB + NR7 + VCP)' }
   ],
   journal: [
     { tab: 'tradelog', label: 'Trade Log & Strategy P&L' },
@@ -2046,6 +2076,7 @@ function switchTab(t) {
   $('tab_signals').classList.toggle('active', t === 'signals');
   $('tab_custom').classList.toggle('active', t === 'custom');
   $('tab_inst_orb').classList.toggle('active', t === 'inst_orb');
+  $('tab_vcp_flow').classList.toggle('active', t === 'vcp_flow');
   $('tab_pro').classList.toggle('active', t === 'pro');
   $('tab_mr').classList.toggle('active', t === 'meanrev');
   $('tab_tradelog').classList.toggle('active', t === 'tradelog');
@@ -2058,6 +2089,7 @@ function switchTab(t) {
   $('view_signals').style.display = t === 'signals' ? 'block' : 'none';
   $('view_custom').style.display = t === 'custom' ? 'block' : 'none';
   $('view_inst_orb').style.display = t === 'inst_orb' ? 'block' : 'none';
+  $('view_vcp_flow').style.display = t === 'vcp_flow' ? 'block' : 'none';
   $('view_pro').style.display = t === 'pro' ? 'block' : 'none';
   $('view_meanrev').style.display = t === 'meanrev' ? 'block' : 'none';
   $('view_tradelog').style.display = t === 'tradelog' ? 'block' : 'none';
@@ -2070,6 +2102,7 @@ function switchTab(t) {
   if (t === 'signals') loadStockSignals(false);
   if (t === 'custom') loadCustomStrategy(false);
   if (t === 'inst_orb') loadInstOrbScanner();
+  if (t === 'vcp_flow') loadVcpAndOrderFlowHub();
   if (t === 'pro') loadProStrategies(false);
   if (t === 'meanrev') loadMeanReversion(false);
   if (t === 'tradelog') loadTradeLog();
@@ -2087,7 +2120,7 @@ function switchTab(t) {
     const viewMap = {
       scanner: 'view_scanner', orderflow: 'view_orderflow', top20: 'view_top20',
       signals: 'view_signals', custom: 'view_custom', inst_orb: 'view_inst_orb',
-      pro: 'view_pro', meanrev: 'view_meanrev', tradelog: 'view_tradelog',
+      vcp_flow: 'view_vcp_flow', pro: 'view_pro', meanrev: 'view_meanrev', tradelog: 'view_tradelog',
       backtest: 'view_backtest', admin: 'view_admin'
     };
     const targetEl = $(viewMap[t]);
@@ -2293,6 +2326,13 @@ async function loadOrderFlow(isSilent = false) {
           <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;">
             ${burstBadge}
             <span style="font-size:11px;color:var(--mute);font-family:var(--font-mono);">Total Vol: ${fmtQty(s.trade_volume)}</span>
+          </div>
+
+          <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:8px;padding-top:8px;border-top:1px dashed var(--border-light);">
+            <span class="tag ${s.action_bias === 'BUY' ? 'tag-safe' : (s.action_bias === 'SELL' ? 'tag-hot' : 'tag-warn')}">${esc(s.action_label || s.action_bias || 'WAIT')}</span>
+            ${s.delta_flip && s.delta_flip !== 'NONE' ? `<span class="tag ${s.delta_flip.includes('BULLISH') ? 'tag-safe' : 'tag-hot'}">${esc(s.delta_flip)}</span>` : ''}
+            ${s.delta_stacking && s.delta_stacking !== 'NONE' ? `<span class="tag ${s.delta_stacking.includes('BULLISH') ? 'tag-safe' : 'tag-hot'}">${esc(s.delta_stacking)}</span>` : ''}
+            ${s.absorption && s.absorption !== 'NONE' ? `<span class="tag tag-warn">${esc(s.absorption)}</span>` : ''}
           </div>
 
           <div class="of-depth-grid">
@@ -3797,7 +3837,9 @@ async function loadMeanReversion(isSilent = false) {
             <span style="color:${mfiColor};font-weight:700;">MFI: ${s.mfi14 ?? '-'}</span>
           </td>
           <td style="color:${(bt.algo_return_pct || 0) >= 0 ? 'var(--ok)' : 'var(--danger)'};font-weight:700;">
-            ${algoRet} <div style="font-size:10px;color:var(--mute);font-weight:400;">(${bt.buy_signals_count || 0}B / ${bt.sell_signals_count || 0}S)</div>
+            ${algoRet}
+            <div style="font-size:10.5px;color:var(--ink);font-weight:600;">Win Rate: <span style="color:var(--ok);">${bt.win_rate_pct ?? 0}%</span> (${bt.closed_trades ?? 0} Trades)</div>
+            <div style="font-size:10px;color:var(--mute);font-weight:400;">(${bt.buy_signals_count || 0}B / ${bt.sell_signals_count || 0}S)</div>
           </td>
           <td style="color:var(--mute);">${bhRet}</td>
           <td style="color:${alphaColor};font-weight:800;">${alphaTxt}</td>
@@ -4019,6 +4061,91 @@ async function triggerInstOrbAlert(type) {
   }
 }
 
+// Dedicated VCP & Order Flow Signals Hub
+async function loadVcpAndOrderFlowHub() {
+  const syms = ($('vcpf_syms')?.value || '').trim();
+  if (!syms) return;
+  const btn = $('btn_vcpf');
+  const statusEl = $('vcpf_status');
+  const ofGrid = $('vcpf_of_grid');
+  const vcpGrid = $('vcpf_vcp_grid');
+
+  btn.disabled = true;
+  btn.textContent = '⏳ Scanning VCP + Order Flow...';
+  statusEl.textContent = 'लाइव डेटा और पैटर्न जाँचे जा रहे हैं...';
+
+  try {
+    const [ofRes, proRes] = await Promise.all([
+      fetch(`/api/order-flow?symbols=${encodeURIComponent(syms)}`, { headers: { 'x-key': key } }),
+      fetch(`/api/pro-strategies?symbols=${encodeURIComponent(syms)}`, { headers: { 'x-key': key } })
+    ]);
+    if (ofRes.status === 401 || proRes.status === 401) {
+      openSubscriptionModal();
+      return;
+    }
+    const ofData = await ofRes.json();
+    const proData = await proRes.json();
+
+    statusEl.textContent = `Last Updated: ${ofData.as_of_ist || ''} IST`;
+
+    // Render Order Flow Action Cards
+    const ofItems = ofData.results || [];
+    ofGrid.innerHTML = ofItems.map(r => {
+      if (r.error) return `<div class="of-card"><b>${esc(r.symbol)}</b>: <span style="color:var(--danger);">${esc(r.error)}</span></div>`;
+      const act = r.action_bias || 'WAIT';
+      const actTag = act === 'BUY' ? 'tag-safe' : (act === 'SELL' ? 'tag-hot' : 'tag-warn');
+      return `
+        <div class="of-card ${act === 'BUY' ? 'pulse-buy' : (act === 'SELL' ? 'pulse-sell' : '')}">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+            <div>
+              <b style="font-size:15px;font-family:var(--font-mono);">${esc(r.symbol)}</b>
+              <span style="font-family:var(--font-mono);font-size:12.5px;margin-left:6px;">₹${Number(r.ltp || 0).toFixed(2)}</span>
+            </div>
+            <span class="tag ${actTag}">${esc(r.action_label || act)}</span>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px;font-family:var(--font-mono);">
+            <div><span style="color:var(--mute);">Action:</span> <b>${esc(act)}</b></div>
+            <div><span style="color:var(--mute);">Net Delta:</span> <b>${r.net_delta_pct >= 0 ? '+' : ''}${r.net_delta_pct ?? 0}%</b></div>
+            <div><span style="color:var(--mute);">Delta Flip:</span> <span>${esc(r.delta_flip || 'NONE')}</span></div>
+            <div><span style="color:var(--mute);">Stacking:</span> <span>${esc(r.delta_stacking || 'NONE')}</span></div>
+            <div style="grid-column:span 2;"><span style="color:var(--mute);">Absorption:</span> <span>${esc(r.absorption || 'NONE')}</span></div>
+          </div>
+        </div>`;
+    }).join('') || '<div style="color:var(--mute);padding:16px;">कोई Order Flow डेटा नहीं मिला।</div>';
+
+    // Render VCP Cards
+    const swingItems = proData.swing_nr7 || [];
+    vcpGrid.innerHTML = swingItems.map(s => {
+      if (s.error) return `<div class="opp-card"><b>${esc(s.symbol)}</b>: <span style="color:var(--danger);">${esc(s.error)}</span></div>`;
+      const v = s.vcp || {};
+      const stage = v.vcp_stage || 'NO_VCP';
+      const vTag = stage === 'VCP_BREAKOUT_READY' ? 'tag-safe' : (v.vcp_detected ? 'tag-warn' : 'tag-hot');
+      const cStr = (v.contractions || []).map(x => `${x.leg}: ${x.range_pct}%`).join(' → ') || '-';
+      return `
+        <div class="opp-card">
+          <div class="opp-top">
+            <div class="opp-title">${esc(s.symbol)} • ₹${Number(s.close || 0).toFixed(2)}</div>
+            <span class="tag ${vTag}">${esc(v.vcp_label || stage)}</span>
+          </div>
+          <div class="specs-table">
+            <div><span>VCP Stage:</span> <b>${esc(stage)}</b></div>
+            <div><span>VCP Score:</span> <b>${v.vcp_score ?? 0}/100</b></div>
+            <div><span>Contractions:</span> ${esc(cStr)}</div>
+            <div><span>Vol Dry-Up:</span> ${v.vol_dryup_ratio ?? '-'}x</div>
+            <div><span>Pivot High (20d):</span> <b>₹${v.pivot_high ?? '-'}</b></div>
+            <div><span>RSI / 200-EMA:</span> ${s.rsi14 ?? '-'} / ₹${s.ema200 ?? '-'}</div>
+          </div>
+          <button class="btn btn-outline" style="padding:6px 10px;font-size:11.5px;" onclick="openChartInBox('pro_chart_box', 'pro_tv_inner', '${esc(s.symbol)}', 'D');switchTab('pro');">📊 Open Daily Chart</button>
+        </div>`;
+    }).join('') || '<div style="color:var(--mute);padding:16px;">कोई VCP डेटा नहीं मिला।</div>';
+  } catch (e) {
+    statusEl.textContent = 'Error: ' + e.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '⚡ Scan VCP + Order Flow';
+  }
+}
+
 // Pro Setups Scanner
 async function loadProStrategies(isSilent = false) {
   if (isRefreshingTab) return;
@@ -4090,10 +4217,24 @@ async function loadProStrategies(isSilent = false) {
         ? sw.setup_tags.map(t => `<span class="tag tag-safe" style="margin-right:4px;">${esc(t)}</span>`).join("")
         : '<span style="color:var(--mute);font-size:11.5px;">No Active Squeeze/Pullback</span>';
 
+      const vcpObj = sw.vcp || {};
+      const vcpBadge = vcpObj.vcp_label
+        ? `<div style="margin-top:4px;"><span class="tag ${vcpObj.vcp_stage === 'VCP_BREAKOUT_READY' ? 'tag-safe' : (vcpObj.vcp_detected ? 'tag-warn' : 'tag-blue')}">${esc(vcpObj.vcp_label)} (Score ${vcpObj.vcp_score ?? 0})</span></div>`
+        : '';
+      const sbt = sw.swing_backtest || {};
+      const e200Info = sbt.ema200_pullback || { trades: 0, win_rate_pct: 0 };
+      const nr7Info = sbt.nr7_squeeze || { trades: 0, win_rate_pct: 0 };
+      const wrCell = `
+        <div style="font-size:11px;line-height:1.45;">
+          <div>200-EMA: <b style="color:var(--ok);">${e200Info.win_rate_pct}%</b> <span style="color:var(--mute);">(${e200Info.trades}T)</span></div>
+          <div>NR7 Sqz: <b style="color:#7997fc;">${nr7Info.win_rate_pct}%</b> <span style="color:var(--mute);">(${nr7Info.trades}T)</span></div>
+        </div>`;
+
       swingHtml += `
         <tr>
           <td style="font-weight:700;color:var(--ink);">${esc(sw.symbol)}${exchTag}</td>
-          <td>${tagsHtml}</td>
+          <td>${tagsHtml}${vcpBadge}</td>
+          <td>${wrCell}</td>
           <td>₹${Number(sw.close || 0).toFixed(2)}</td>
           <td style="color:var(--mute);">₹${Number(sw.ema200 || 0).toFixed(2)}</td>
           <td style="font-weight:700;">${Number(sw.rsi14 || 50).toFixed(1)}</td>
