@@ -4192,6 +4192,19 @@ def pro_strategies_scan(
     if GSHEET_WEBHOOK_URL and swing_results:
         try:
             _sync_rows_to_gsheet("Swing_NR7_&_200EMA", swing_results, "pro_strategies_scan")
+            last_of_map = globals().get("_last_orderflow_snapshot") or {}
+            vcp_of_rows = []
+            for sw in swing_results:
+                sym_k = sw.get("symbol", "")
+                of_item = last_of_map.get(sym_k, {})
+                vcp_of_rows.append({
+                    "symbol": sym_k,
+                    "ltp": of_item.get("ltp", sw.get("close", 0.0)),
+                    "change_pct": of_item.get("change_pct", 0.0),
+                    "order_flow": of_item,
+                    "vcp": sw.get("vcp") or {},
+                })
+            _sync_rows_to_gsheet("VCP_&_Order_Flow", vcp_of_rows, "pro_strategies_scan")
         except Exception:
             pass
 
@@ -4374,6 +4387,34 @@ def live_order_flow(symbols: str = "RELIANCE,SBIN,HDFCBANK,CRUDEOIL,NATURALGAS",
         else:
             r["action_bias"] = "WAIT"
             r["action_label"] = "🟡 WAIT / NEUTRAL"
+
+    of_snap = globals().setdefault("_last_orderflow_snapshot", {})
+    vcp_of_sync_rows = []
+    for r in results:
+        if "error" in r:
+            continue
+        sym_k = r["symbol"]
+        of_snap[sym_k] = r
+        cached_stats = _historical_cache.get(sym_k) or {}
+        vcp_obj = _evaluate_vcp_pattern(
+            cached_stats.get("highs") or [],
+            cached_stats.get("lows") or [],
+            cached_stats.get("closes") or [],
+            cached_stats.get("vols") or [],
+        ) if cached_stats.get("closes") else {}
+        vcp_of_sync_rows.append({
+            "symbol": sym_k,
+            "ltp": r.get("ltp", 0.0),
+            "change_pct": r.get("change_pct", 0.0),
+            "order_flow": r,
+            "vcp": vcp_obj,
+        })
+
+    if GSHEET_WEBHOOK_URL and vcp_of_sync_rows:
+        try:
+            _sync_rows_to_gsheet("VCP_&_Order_Flow", vcp_of_sync_rows, "live_order_flow")
+        except Exception:
+            pass
 
     return {"as_of_ist": now_ist.strftime("%H:%M:%S"), "results": results}
 
@@ -4603,47 +4644,4 @@ def calculate_pnl(data: dict, x_key: str = Header(default="")):
 
     if manual_expiry_price not in (None, ""):
         closing_price = float(manual_expiry_price)
-    elif expiry_date_str:
-        try:
-            a, rows = api(), master()
-            token, seg = get_token_for_symbol(rows, symbol)
-
-            c_params = {
-                "exchange": seg,
-                "symboltoken": token,
-                "interval": "ONE_DAY",
-                "fromdate": f"{expiry_date_str} 09:15",
-                "todate": f"{expiry_date_str} 15:30"
-            }
-            res = a.getCandleData(c_params)
-            candles = res.get("data") or []
-            if candles:
-                closing_price = float(candles[-1][4])
-        except Exception as e:
-            reset_session()
-            return {"status": "error", "message": f"Historical data fetch nahi hua: {str(e)}"}
-
-    if closing_price is None:
-        return {"status": "error", "message": "Expiry date ka closing data nahi mila. Expiry/CMP Price manually daalein."}
-
-    if option_type == "CE":
-        intrinsic_val = max(0.0, closing_price - strike)
-    else:
-        intrinsic_val = max(0.0, strike - closing_price)
-
-    pnl_per_share = entry_premium - intrinsic_val
-    total_pnl = round(pnl_per_share * lot_size, 2)
-    roi_pct = round((pnl_per_share / entry_premium) * 100, 2) if entry_premium > 0 else 0.0
-
-    return {
-        "status": "success",
-        "symbol": symbol,
-        "strike": strike,
-        "entry_premium": entry_premium,
-        "expiry_price": round(closing_price, 2),
-        "intrinsic_value": round(intrinsic_val, 2),
-        "pnl_per_share": round(pnl_per_share, 2),
-        "total_pnl": total_pnl,
-        "roi_pct": roi_pct,
-        "verdict": "PROFIT" if total_pnl >= 0 else "LOSS"
-    }
+    elif expiry_date_s
