@@ -4644,4 +4644,47 @@ def calculate_pnl(data: dict, x_key: str = Header(default="")):
 
     if manual_expiry_price not in (None, ""):
         closing_price = float(manual_expiry_price)
-    elif expiry_date_s
+    elif expiry_date_str:
+        try:
+            a, rows = api(), master()
+            token, seg = get_token_for_symbol(rows, symbol)
+
+            c_params = {
+                "exchange": seg,
+                "symboltoken": token,
+                "interval": "ONE_DAY",
+                "fromdate": f"{expiry_date_str} 09:15",
+                "todate": f"{expiry_date_str} 15:30"
+            }
+            res = a.getCandleData(c_params)
+            candles = res.get("data") or []
+            if candles:
+                closing_price = float(candles[-1][4])
+        except Exception as e:
+            reset_session()
+            return {"status": "error", "message": f"Historical data fetch nahi hua: {str(e)}"}
+
+    if closing_price is None:
+        return {"status": "error", "message": "Expiry date ka closing data nahi mila. Expiry/CMP Price manually daalein."}
+
+    if option_type == "CE":
+        intrinsic_val = max(0.0, closing_price - strike)
+    else:
+        intrinsic_val = max(0.0, strike - closing_price)
+
+    pnl_per_share = entry_premium - intrinsic_val
+    total_pnl = round(pnl_per_share * lot_size, 2)
+    roi_pct = round((pnl_per_share / entry_premium) * 100, 2) if entry_premium > 0 else 0.0
+
+    return {
+        "status": "success",
+        "symbol": symbol,
+        "strike": strike,
+        "entry_premium": entry_premium,
+        "expiry_price": round(closing_price, 2),
+        "intrinsic_value": round(intrinsic_val, 2),
+        "pnl_per_share": round(pnl_per_share, 2),
+        "total_pnl": total_pnl,
+        "roi_pct": roi_pct,
+        "verdict": "PROFIT" if total_pnl >= 0 else "LOSS"
+    }
