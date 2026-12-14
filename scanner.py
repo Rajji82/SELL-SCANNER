@@ -1385,6 +1385,87 @@ def _backtest_swing_nr7_series(highs, lows, closes, horizon_days=5):
     }
 
 
+def _evaluate_vcp_pattern(highs, lows, closes, vols):
+    """
+    Evaluates Mark Minervini-style Volatility Contraction Pattern (VCP) over daily candles:
+    - Detects contracting swing pullbacks (V1 -> V2 -> V3 narrowing)
+    - Checks recent 5-day volume dry-up vs 50-day average volume
+    - Checks proximity to 20-day pivot high and produces explicit BUY / WATCH / WAIT / AVOID signals
+    """
+    n = len(closes)
+    if n < 60 or len(highs) != n or len(lows) != n:
+        return {
+            "vcp_detected": False,
+            "vcp_stage": "NO_VCP",
+            "vcp_action": "AVOID_BUY",
+            "vcp_label": "🔴 NO VCP / AVOID",
+            "contractions": [],
+            "vol_dryup_ratio": 1.0,
+            "pivot_high": round(max(highs[-20:]), 2) if highs else 0.0,
+            "vcp_score": 0,
+        }
+
+    contractions = []
+    windows = [
+        (highs[-60:-40], lows[-60:-40], "V1"),
+        (highs[-40:-20], lows[-40:-20], "V2"),
+        (highs[-20:], lows[-20:], "V3"),
+    ]
+    for h_sub, l_sub, label in windows:
+        hi = max(h_sub)
+        lo = min(l_sub)
+        dd_pct = round(((hi - lo) / hi) * 100, 2) if hi > 0 else 0.0
+        contractions.append({"leg": label, "high": round(hi, 2), "low": round(lo, 2), "range_pct": dd_pct})
+
+    c1, c2, c3 = contractions[0]["range_pct"], contractions[1]["range_pct"], contractions[2]["range_pct"]
+    is_contracting = (c3 < c2 < c1) or (c3 < c1 and c3 <= 8.0)
+
+    avg_50_vol = (sum(vols[-50:]) / 50.0) if len(vols) >= 50 else (sum(vols) / max(1, len(vols)))
+    recent_5_vol = sum(vols[-5:]) / 5.0
+    vol_dryup_ratio = round(recent_5_vol / max(1.0, avg_50_vol), 2)
+    is_vol_dryup = vol_dryup_ratio <= 0.85
+
+    pivot_high = round(max(highs[-20:]), 2)
+    cmp = closes[-1]
+    near_pivot = (cmp >= pivot_high * 0.95) and (cmp <= pivot_high * 1.03)
+
+    score = 0
+    if is_contracting:
+        score += 45
+    if is_vol_dryup:
+        score += 30
+    if near_pivot:
+        score += 25
+
+    if is_contracting and is_vol_dryup and near_pivot:
+        stage = "VCP_BREAKOUT_READY"
+        vcp_action = "BUY_WATCH"
+        vcp_label = "🟢 BUY ON BREAKOUT (> Pivot High)"
+    elif is_contracting and is_vol_dryup:
+        stage = "VCP_CONTRACTING_DRYUP"
+        vcp_action = "PREPARE_BUY"
+        vcp_label = "🟡 WATCH / PREPARE BUY (Dry-Up)"
+    elif is_contracting:
+        stage = "VCP_CONTRACTING"
+        vcp_action = "WAIT"
+        vcp_label = "🟡 WAIT (Contracting)"
+    else:
+        stage = "NO_VCP"
+        vcp_action = "AVOID_BUY"
+        vcp_label = "🔴 NO VCP / AVOID"
+
+    return {
+        "vcp_detected": bool(score >= 55),
+        "vcp_stage": stage,
+        "vcp_action": vcp_action,
+        "vcp_label": vcp_label,
+        "contractions": contractions,
+        "vol_dryup_ratio": vol_dryup_ratio,
+        "pivot_high": pivot_high,
+        "vcp_score": score,
+    }
+
+
 def get_technical_and_vol_stats(a, rows, sym):
     today = dt.date.today()
     if sym in _historical_cache and _historical_cache[sym]["date"] == today:
@@ -1404,6 +1485,7 @@ def get_technical_and_vol_stats(a, rows, sym):
             highs = [float(c[2]) for c in candles]
             lows = [float(c[3]) for c in candles]
             closes = [float(c[4]) for c in candles]
+            vols = [float(c[5]) for c in candles]
             ema20 = _calc_ema_last(closes, 20) or 0.0
             ema200 = _calc_ema_last(closes, 200) or 0.0
             rsi14 = _calc_wilder_rsi(closes, 14) or 50.0
@@ -1445,6 +1527,7 @@ def get_technical_and_vol_stats(a, rows, sym):
                 "highs": highs,
                 "lows": lows,
                 "closes": closes,
+                "vols": vols,
                 "min_iv": min_v,
                 "max_iv": max_v,
                 "series": sorted(hv_series),
@@ -4081,6 +4164,12 @@ def pro_strategies_scan(
                 stats.get("closes") or [],
                 horizon_days=5,
             )
+            vcp_data = _evaluate_vcp_pattern(
+                stats.get("highs") or [],
+                stats.get("lows") or [],
+                stats.get("closes") or [],
+                stats.get("vols") or [],
+            )
             swing_results.append({
                 "symbol": symbol,
                 "exchange": exchange,
@@ -4094,6 +4183,7 @@ def pro_strategies_scan(
                 "action_bias": action_bias,
                 "setup_tags": setup_tags,
                 "swing_backtest": swing_bt,
+                "vcp": vcp_data,
             })
         except Exception:
             reset_session()
@@ -4223,6 +4313,67 @@ def live_order_flow(symbols: str = "RELIANCE,SBIN,HDFCBANK,CRUDEOIL,NATURALGAS",
     except Exception as e:
         reset_session()
         raise HTTPException(500, f"Order flow fetch error: {str(e)[:150]}")
+
+    # Compute Delta Flip, Delta Stacking, Absorption, and explicit BUY / SELL / WAIT action labels
+    if not globals().get("_orderflow_hist"):
+        globals()["_orderflow_hist"] = {}
+    of_hist = globals()["_orderflow_hist"]
+
+    for r in results:
+        if "error" in r:
+            continue
+        sym_k = r["symbol"]
+        delta_val = round(float(r.get("buy_pct", 50.0)) - float(r.get("sell_pct", 50.0)), 1)
+        hist_q = of_hist.setdefault(sym_k, [])
+        hist_q.append({
+            "delta": delta_val,
+            "ltp": r["ltp"],
+            "vol_delta": r.get("vol_delta", 0),
+            "buy_pct": r.get("buy_pct", 50.0),
+        })
+        if len(hist_q) > 10:
+            del hist_q[0]
+
+        prev_deltas = [x["delta"] for x in hist_q[:-1]]
+        delta_flip = "NONE"
+        if prev_deltas:
+            if prev_deltas[-1] < -5 and delta_val > 5:
+                delta_flip = "BULLISH_DELTA_FLIP"
+            elif prev_deltas[-1] > 5 and delta_val < -5:
+                delta_flip = "BEARISH_DELTA_FLIP"
+
+        delta_stacking = "NONE"
+        if len(hist_q) >= 3:
+            last3 = [x["delta"] for x in hist_q[-3:]]
+            if all(d > 4 for d in last3) and last3[-1] > last3[0]:
+                delta_stacking = "BULLISH_DELTA_STACKING"
+            elif all(d < -4 for d in last3) and last3[-1] < last3[0]:
+                delta_stacking = "BEARISH_DELTA_STACKING"
+
+        absorption_signal = "NONE"
+        if len(hist_q) >= 2:
+            p_prev = hist_q[-2]
+            price_move_pct = abs(r["ltp"] - p_prev["ltp"]) / max(0.01, p_prev["ltp"]) * 100
+            if r.get("vol_delta", 0) > 0 and price_move_pct < 0.15:
+                if r.get("sell_pct", 50.0) >= 58 and r["ltp"] >= p_prev["ltp"]:
+                    absorption_signal = "BID_ABSORPTION (Sell absorbed)"
+                elif r.get("buy_pct", 50.0) >= 58 and r["ltp"] <= p_prev["ltp"]:
+                    absorption_signal = "ASK_ABSORPTION (Buy absorbed)"
+
+        r["net_delta_pct"] = delta_val
+        r["delta_flip"] = delta_flip
+        r["delta_stacking"] = delta_stacking
+        r["absorption"] = absorption_signal
+
+        if delta_flip == "BULLISH_DELTA_FLIP" or delta_stacking == "BULLISH_DELTA_STACKING" or "BID_ABSORPTION" in absorption_signal:
+            r["action_bias"] = "BUY"
+            r["action_label"] = "🟢 BUY BIAS (Order Flow Bullish)"
+        elif delta_flip == "BEARISH_DELTA_FLIP" or delta_stacking == "BEARISH_DELTA_STACKING" or "ASK_ABSORPTION" in absorption_signal:
+            r["action_bias"] = "SELL"
+            r["action_label"] = "🔴 SELL BIAS (Order Flow Bearish)"
+        else:
+            r["action_bias"] = "WAIT"
+            r["action_label"] = "🟡 WAIT / NEUTRAL"
 
     return {"as_of_ist": now_ist.strftime("%H:%M:%S"), "results": results}
 
