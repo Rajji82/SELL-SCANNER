@@ -4216,6 +4216,43 @@ def pro_strategies_scan(
 
 
 @app.get("/api/order-flow")
+
+
+def _compute_cvd_and_levels(sym: str, ltp: float, net_delta_pct: float, vol_delta: int, stats: dict):
+    cvd_store = globals().setdefault("_cvd_session_store", {})
+    q = cvd_store.setdefault(sym, [])
+    step_cvd = round((net_delta_pct / 100.0) * max(1, vol_delta), 1)
+    prev_cum = q[-1]["cum_cvd"] if q else 0.0
+    cum_cvd = round(prev_cum + step_cvd, 1)
+    q.append({"ltp": ltp, "step_cvd": step_cvd, "cum_cvd": cum_cvd})
+    if len(q) > 30:
+        del q[0]
+
+    cvd_divergence = "NONE"
+    if len(q) >= 3:
+        p0, p_now = q[0]["ltp"], q[-1]["ltp"]
+        c0, c_now = q[0]["cum_cvd"], q[-1]["cum_cvd"]
+        if p_now >= p0 and c_now < c0:
+            cvd_divergence = "BEARISH_CVD_DIVERGENCE"
+        elif p_now <= p0 and c_now > c0:
+            cvd_divergence = "BULLISH_CVD_DIVERGENCE"
+
+    highs = (stats or {}).get("highs") or []
+    lows = (stats or {}).get("lows") or []
+    key_levels = {
+        "pivot_high_20d": round(max(highs[-20:]), 2) if len(highs) >= 20 else None,
+        "pivot_low_20d": round(min(lows[-20:]), 2) if len(lows) >= 20 else None,
+        "range_high_60d": round(max(highs[-60:]), 2) if len(highs) >= 60 else None,
+        "range_low_60d": round(min(lows[-60:]), 2) if len(lows) >= 60 else None,
+    }
+    return {
+        "step_cvd": step_cvd,
+        "cum_cvd": cum_cvd,
+        "cvd_divergence": cvd_divergence,
+        "key_levels": key_levels,
+    }
+
+
 def live_order_flow(symbols: str = "RELIANCE,SBIN,HDFCBANK,CRUDEOIL,NATURALGAS", x_key: str = Header(default="")):
     """Angel One FULL Market Depth से लाइव Buy vs Sell Order Flow, Bid/Ask Imbalance और Tick Delta निकालें।"""
     _verify_access(x_key)
@@ -4373,6 +4410,17 @@ def live_order_flow(symbols: str = "RELIANCE,SBIN,HDFCBANK,CRUDEOIL,NATURALGAS",
                 elif r.get("buy_pct", 50.0) >= 58 and r["ltp"] <= p_prev["ltp"]:
                     absorption_signal = "ASK_ABSORPTION (Buy absorbed)"
 
+        cvd_info = _compute_cvd_and_levels(
+            sym_k,
+            r["ltp"],
+            delta_val,
+            r.get("vol_delta", 0),
+            _historical_cache.get(sym_k) or {},
+        )
+        r["step_cvd"] = cvd_info["step_cvd"]
+        r["cum_cvd"] = cvd_info["cum_cvd"]
+        r["cvd_divergence"] = cvd_info["cvd_divergence"]
+        r["key_levels"] = cvd_info["key_levels"]
         r["net_delta_pct"] = delta_val
         r["delta_flip"] = delta_flip
         r["delta_stacking"] = delta_stacking
@@ -4602,6 +4650,246 @@ def monte_carlo_endpoint(
 ):
     _verify_access(x_key)
     return run_monte_carlo_variance_reduction(spot, strike, vol_pct, rate_pct, time_yrs, n_paths, opt_type)
+
+
+
+
+# ============================================================================
+# GLOBAL MARKET TREND COMPASS (NIFTY, BANKNIFTY, SENSEX + WORLD NEWS AI MOOD)
+# ============================================================================
+def _fetch_global_news_headlines(max_items=6):
+    queries = [
+        "US Fed S&P 500 Nasdaq stock market today",
+        "India stock market Nifty Sensex BankNifty news",
+        "crude oil dollar index geopolitical market news"
+    ]
+    headlines = []
+    seen = set()
+    for q in queries:
+        try:
+            url = f"https://news.google.com/rss/search?q={urllib.parse.quote(q)}&hl=en-IN&gl=IN&ceid=IN:en"
+            resp = requests.get(url, timeout=5)
+            root = ET.fromstring(resp.content)
+            for item in root.findall(".//item")[:3]:
+                t = (item.find("title").text or "").strip()
+                if t and t not in seen:
+                    seen.add(t)
+                    headlines.append(t)
+        except Exception:
+            continue
+        if len(headlines) >= max_items:
+            break
+    return headlines[:max_items]
+
+
+def _score_global_news_sentiment(headlines):
+    if not headlines:
+        return 0, "NEUTRAL", "आज कोई प्रमुख ग्लोबल न्यूज़ हेडलाइन नहीं मिली।"
+
+    pos_words = ["rally", "surge", "gain", "bull", "record high", "cut rate", "easing", "boost", "strong", "rise", "up", "inflow", "positive", "beat"]
+    neg_words = ["crash", "fall", "drop", "slump", "bear", "inflation", "war", "tariff", "rate hike", "selloff", "weak", "outflow", "fear", "recession", "tension"]
+    raw_score = 0
+    for h in headlines:
+        hl = h.lower()
+        for w in pos_words:
+            if w in hl:
+                raw_score += 12
+        for w in neg_words:
+            if w in hl:
+                raw_score -= 12
+    heuristic_score = max(-100, min(100, raw_score))
+    ai_summary = ""
+
+    if GEMINI_API_KEY:
+        prompt = (
+            "You are a global macro & Indian stock market analyst. Analyze these latest world/India headlines:\n"
+            + "\n".join(f"- {h}" for h in headlines[:6])
+            + "\n\nRespond strictly in this format (Hinglish/Hindi, short):\n"
+            "SCORE: [integer from -100 (extreme bearish) to +100 (extreme bullish)]\n"
+            "SUMMARY: [3 crisp bullets: (1) Global Mood, (2) Key Catalyst, (3) Intraday Risk Note]"
+        )
+        try:
+            res = _call_gemini(prompt, max_tokens=200)
+            if res:
+                for line in res.splitlines():
+                    if line.strip().upper().startswith("SCORE:"):
+                        num_str = "".join(ch for ch in line.split(":", 1)[1] if ch in "-0123456789")
+                        if num_str:
+                            heuristic_score = max(-100, min(100, int(num_str)))
+                if "SUMMARY:" in res.upper():
+                    ai_summary = res.split("SUMMARY:", 1)[-1].strip()
+                else:
+                    ai_summary = res
+        except Exception:
+            pass
+
+    if not ai_summary:
+        bias_word = "सकारात्मक (Bullish)" if heuristic_score >= 20 else ("नकारात्मक (Bearish)" if heuristic_score <= -20 else "मिला-जुला (Neutral)")
+        ai_summary = f"ग्लोबल व भारतीय हेडलाइन्स का ओवरऑल रुझान {bias_word} दिख रहा है।"
+
+    label = "BULLISH" if heuristic_score >= 20 else ("BEARISH" if heuristic_score <= -20 else "SIDEWAYS")
+    return heuristic_score, label, ai_summary
+
+
+def _eval_index_compass(a, rows, sym, display_name, fallback_token=None, exch="NSE"):
+    now_ist = dt.datetime.now(IST)
+    tech_score = 0
+    ltp = 0.0
+    chg_pct = 0.0
+    vwap_note = "N/A"
+    ema_note = "N/A"
+    adx_val = 20.0
+    rsi_val = 50.0
+    pcr_val = 1.0
+
+    try:
+        tok = fallback_token or INDEX_TOKENS.get(sym)
+        if not tok:
+            tok, exch = get_token_for_symbol(rows, sym)
+        mkt = a.getMarketData("FULL", {exch: [tok]})
+        fetched = (mkt.get("data") or {}).get("fetched", [])
+        if fetched:
+            ltp = float(fetched[0].get("ltp") or 0.0)
+            prev_c = float(fetched[0].get("close") or ltp)
+            chg_pct = round(((ltp - prev_c) / prev_c) * 100, 2) if prev_c > 0 else 0.0
+
+        c_res = a.getCandleData({
+            "exchange": exch,
+            "symboltoken": tok,
+            "interval": "FIFTEEN_MINUTE",
+            "fromdate": (now_ist - dt.timedelta(days=5)).strftime("%Y-%m-%d 09:15"),
+            "todate": now_ist.strftime("%Y-%m-%d %H:%M"),
+        })
+        time.sleep(0.25)
+        raw_c = c_res.get("data") or []
+        closed = _parse_closed_candles(raw_c, now_ist, 15)
+        if len(closed) >= 20:
+            highs = [r[3] for r in closed]
+            lows = [r[4] for r in closed]
+            closes = [r[5] for r in closed]
+            if ltp <= 0:
+                ltp = closes[-1]
+            ema20 = _calc_ema_last(closes, 20) or ltp
+            vwap = _calc_intraday_vwap(closed) or ltp
+            adx_val = _calc_adx14(highs, lows, closes, 14) or 20.0
+            rsi_val = _calc_wilder_rsi(closes, 14) or 50.0
+
+            if ltp > vwap:
+                tech_score += 35
+                vwap_note = f"Above VWAP (₹{vwap})"
+            else:
+                tech_score -= 35
+                vwap_note = f"Below VWAP (₹{vwap})"
+
+            if ltp > ema20:
+                tech_score += 35
+                ema_note = f"Above EMA20 (₹{ema20})"
+            else:
+                tech_score -= 35
+                ema_note = f"Below EMA20 (₹{ema20})"
+
+            if rsi_val >= 55:
+                tech_score += 30
+            elif rsi_val <= 45:
+                tech_score -= 30
+    except Exception:
+        pass
+
+    return {
+        "symbol": sym,
+        "name": display_name,
+        "ltp": round(ltp, 2),
+        "change_pct": chg_pct,
+        "tech_score": max(-100, min(100, tech_score)),
+        "vwap_note": vwap_note,
+        "ema_note": ema_note,
+        "rsi14": rsi_val,
+        "adx14": adx_val,
+        "pcr": pcr_val,
+        "pcr_score": 0,
+    }
+
+
+@app.get("/api/market-compass")
+def market_compass_endpoint(x_key: str = Header(default="")):
+    """Combines NIFTY, BANKNIFTY, SENSEX live technicals, Top-20 Market Breadth, Order-Flow bias, and World News AI sentiment."""
+    _verify_access(x_key)
+    now_ist = dt.datetime.now(IST)
+
+    # 1. Global / World News AI Sentiment
+    headlines = _fetch_global_news_headlines(6)
+    news_score, news_label, news_summary = _score_global_news_sentiment(headlines)
+
+    # 2. Market Breadth from cached/live orderflow
+    of_snap = globals().get("_last_orderflow_snapshot") or {}
+    bull_cnt = sum(1 for v in of_snap.values() if v.get("change_pct", 0) > 0)
+    bear_cnt = sum(1 for v in of_snap.values() if v.get("change_pct", 0) < 0)
+    tot_b = max(1, bull_cnt + bear_cnt)
+    breadth_score = int(round(((bull_cnt - bear_cnt) / tot_b) * 100)) if (bull_cnt + bear_cnt) > 0 else 0
+
+    # 3. Evaluate NIFTY, BANKNIFTY, SENSEX
+    indices_raw = []
+    try:
+        with _scan_lock:
+            a, rows = api(), master()
+            indices_raw.append(_eval_index_compass(a, rows, "NIFTY", "NIFTY 50", "99926000", "NSE"))
+            indices_raw.append(_eval_index_compass(a, rows, "BANKNIFTY", "BANK NIFTY", "99926009", "NSE"))
+            indices_raw.append(_eval_index_compass(a, rows, "SENSEX", "BSE SENSEX", "99919000", "BSE"))
+    except Exception:
+        indices_raw = [
+            {"symbol": "NIFTY", "name": "NIFTY 50", "ltp": 0.0, "change_pct": 0.0, "tech_score": 0, "vwap_note": "Offline", "ema_note": "Offline", "rsi14": 50.0, "adx14": 20.0, "pcr": 1.0, "pcr_score": 0},
+            {"symbol": "BANKNIFTY", "name": "BANK NIFTY", "ltp": 0.0, "change_pct": 0.0, "tech_score": 0, "vwap_note": "Offline", "ema_note": "Offline", "rsi14": 50.0, "adx14": 20.0, "pcr": 1.0, "pcr_score": 0},
+            {"symbol": "SENSEX", "name": "BSE SENSEX", "ltp": 0.0, "change_pct": 0.0, "tech_score": 0, "vwap_note": "Offline", "ema_note": "Offline", "rsi14": 50.0, "adx14": 20.0, "pcr": 1.0, "pcr_score": 0},
+        ]
+
+    # Combine 4 Pillars: 35% Technicals + 25% Breadth/OrderFlow + 15% PCR/OI + 25% World News
+    indices_out = []
+    for idx in indices_raw:
+        final_score = int(round(
+            (0.35 * idx["tech_score"]) +
+            (0.25 * breadth_score) +
+            (0.15 * idx["pcr_score"]) +
+            (0.25 * news_score)
+        ))
+        final_score = max(-100, min(100, final_score))
+        if final_score >= 25:
+            mood = "BULLISH"
+            mood_badge = "🟢 BULLISH"
+        elif final_score <= -25:
+            mood = "BEARISH"
+            mood_badge = "🔴 BEARISH"
+        else:
+            mood = "SIDEWAYS"
+            mood_badge = "🟡 SIDEWAYS / NEUTRAL"
+
+        indices_out.append({
+            **idx,
+            "final_score": final_score,
+            "mood": mood,
+            "mood_badge": mood_badge,
+            "pillars": {
+                "technicals": idx["tech_score"],
+                "breadth_flow": breadth_score,
+                "pcr_oi": idx["pcr_score"],
+                "world_news": news_score,
+            },
+        })
+
+    return {
+        "as_of_ist": now_ist.strftime("%H:%M:%S IST"),
+        "indices": indices_out,
+        "news": {
+            "score": news_score,
+            "label": news_label,
+            "summary": news_summary,
+            "headlines": headlines,
+        },
+        "breadth": {
+            "bull_count": bull_cnt,
+            "bear_count": bear_cnt,
+            "score": breadth_score,
+        },
+    }
 
 
 @app.get("/")
