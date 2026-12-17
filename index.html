@@ -1257,7 +1257,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
         <button id="tab_scan"></button><button id="tab_orderflow"></button><button id="tab_top20"></button>
         <button id="tab_signals"></button><button id="tab_custom"></button><button id="tab_inst_orb"></button>
         <button id="tab_vcp_flow"></button><button id="tab_pro"></button><button id="tab_mr"></button><button id="tab_tradelog"></button>
-        <button id="tab_bt"></button><button id="tab_admin"></button>
+        <button id="tab_bt"></button><button id="tab_mc"></button><button id="tab_admin"></button>
       </div>
     </aside>
 
@@ -2083,6 +2083,82 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     </div>
   </div>
 
+  <!-- TAB 7.5: MONTE CARLO VARIANCE REDUCTION SIMULATOR -->
+  <div id="view_montecarlo" style="display:none;">
+    <div class="toolbar" style="justify-content:space-between;align-items:center;">
+      <div>
+        <h3 style="font-size:15px;font-weight:800;">🎲 Monte Carlo Variance Reduction Simulator</h3>
+        <p style="font-size:12px;color:var(--mute);">
+          Antithetic, Control Variate, Importance Sampling, Stratified, Quasi-MC और Multilevel MC की तुलना
+        </p>
+      </div>
+      <button class="btn btn-success" id="btn_mc" onclick="runMonteCarloSim()">🎲 Run Simulation</button>
+    </div>
+
+    <details class="tab-guide-box" open>
+      <summary>
+        <span>📘 Monte Carlo Variance Reduction Simulator — मतलब, काम करने का तरीका, कब व कैसे यूज़ करें और मार्केट अनुमान</span>
+        <span class="tag tag-blue">GUIDE</span>
+      </summary>
+      <div class="tab-guide-grid">
+        <div class="tab-guide-item">
+          <b>1. इसका क्या मतलब है? (Meaning)</b>
+          <span>ऑप्शन या संभावित पेऑफ़ का सिमुलेशन करते समय सैंपल की अस्थिरता (Variance) कम करने और कम पाथ्स में ज़्यादा स्थिर अनुमान पाने की गणितीय तकनीकें।</span>
+        </div>
+        <div class="tab-guide-item">
+          <b>2. यह कैसे काम करता है? (How It Works)</b>
+          <span>यह Spot, Strike, Volatility (%), Interest Rate (%), Time (Years) और Paths पर Plain MC की तुलना Antithetic, Control Variate, Importance Sampling, Stratified, Quasi-MC और Multilevel MC से करके Variance और Reduction (x) दिखाता है।</span>
+        </div>
+        <div class="tab-guide-item">
+          <b>3. कब यूज़ करना है? (When to Use)</b>
+          <span>जब आप ऑप्शन पेऑफ़, OTM/ATM संभाव्यता या सिमुलेशन की स्थिरता और वेरिएंस में कमी को परखना चाहते हों।</span>
+        </div>
+        <div class="tab-guide-item">
+          <b>4. कैसे यूज़ करें व मार्केट अनुमान (How to Use &amp; Market Expectation)</b>
+          <span><b>कैसे यूज़ करें:</b> Spot, Strike, Vol %, Rate %, Time (Yrs), Type (CE/PE) और Paths डालकर 'Run Simulation' दबाएं और टेबल में वेरिएंस व Reduction (x) देखें।<br><b>मार्केट अनुमान:</b> यह गणितीय सिमुलेशन व रिस्क आकलन का टूल है; वास्तविक बाज़ार में गैप, न्यूज़ या लिक्विडिटी से अलग चाल संभव है।</span>
+        </div>
+      </div>
+    </details>
+
+    <div class="bot-dock" style="background:var(--panel);margin-bottom:16px;">
+      <div class="bot-params-grid" style="margin-top:0;grid-template-columns:repeat(auto-fit, minmax(120px, 1fr));">
+        <div class="param-box"><label>Spot (S₀)</label><input type="number" id="mc_spot" value="100" step="1"></div>
+        <div class="param-box"><label>Strike (K)</label><input type="number" id="mc_strike" value="105" step="1"></div>
+        <div class="param-box"><label>Vol σ (%)</label><input type="number" id="mc_vol" value="20" step="1"></div>
+        <div class="param-box"><label>Rate r (%)</label><input type="number" id="mc_rate" value="5" step="0.5"></div>
+        <div class="param-box"><label>Time T (Yrs)</label><input type="number" id="mc_time" value="1" step="0.25"></div>
+        <div class="param-box"><label>Paths (N)</label><input type="number" id="mc_paths" value="1000" step="100"></div>
+        <div class="param-box"><label>Option Type</label>
+          <select id="mc_type">
+            <option value="CE">CALL (CE)</option>
+            <option value="PE">PUT (PE)</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="trend-table-wrap">
+      <table class="trend-table">
+        <thead>
+          <tr>
+            <th>Method</th>
+            <th>Est. Option Value (₹)</th>
+            <th>Sample Variance</th>
+            <th>Variance Reduction</th>
+            <th>विवरण (Meaning &amp; Role)</th>
+          </tr>
+        </thead>
+        <tbody id="mc_body">
+          <tr>
+            <td colspan="5" style="text-align:center;color:var(--mute);padding:20px;font-family:var(--font-sans);">
+              ऊपर पैरामीटर भरकर "Run Simulation" दबाएं...
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
   <!-- TAB 7: BACKTEST -->
   <div id="view_backtest" style="display:none;">
     <div class="bot-dock" style="background:var(--panel);">
@@ -2370,8 +2446,9 @@ const CATEGORY_TOOLS = {
     { tab: 'pro',      label: 'Pro Setups (ORB + NR7 + VCP)' }
   ],
   journal: [
-    { tab: 'tradelog', label: 'Trade Log & Strategy P&L' },
-    { tab: 'backtest', label: 'Option P&L Backtester' }
+    { tab: 'tradelog',   label: 'Trade Log & Strategy P&L' },
+    { tab: 'backtest',   label: 'Option P&L Backtester' },
+    { tab: 'montecarlo', label: '🎲 Monte Carlo Sim' }
   ],
   admin: [
     { tab: 'admin', label: 'Subscribers & Revenue' }
@@ -2426,6 +2503,7 @@ function switchTab(t) {
   $('tab_mr').classList.toggle('active', t === 'meanrev');
   $('tab_tradelog').classList.toggle('active', t === 'tradelog');
   $('tab_bt').classList.toggle('active', t === 'backtest');
+  $('tab_mc').classList.toggle('active', t === 'montecarlo');
   $('tab_admin').classList.toggle('active', t === 'admin');
 
   $('view_scanner').style.display = t === 'scanner' ? 'block' : 'none';
@@ -2439,6 +2517,7 @@ function switchTab(t) {
   $('view_meanrev').style.display = t === 'meanrev' ? 'block' : 'none';
   $('view_tradelog').style.display = t === 'tradelog' ? 'block' : 'none';
   $('view_backtest').style.display = t === 'backtest' ? 'block' : 'none';
+  $('view_montecarlo').style.display = t === 'montecarlo' ? 'block' : 'none';
   $('view_admin').style.display = t === 'admin' ? 'block' : 'none';
 
   if (ofTimer) { clearInterval(ofTimer); ofTimer = null; }
@@ -2451,6 +2530,7 @@ function switchTab(t) {
   if (t === 'pro') loadProStrategies(false);
   if (t === 'meanrev') loadMeanReversion(false);
   if (t === 'tradelog') loadTradeLog();
+  if (t === 'montecarlo') runMonteCarloSim();
   if (t === 'admin') loadAdminSubscribers();
   if (t === 'orderflow') {
     loadOrderFlow(false);
@@ -2466,7 +2546,7 @@ function switchTab(t) {
       scanner: 'view_scanner', orderflow: 'view_orderflow', top20: 'view_top20',
       signals: 'view_signals', custom: 'view_custom', inst_orb: 'view_inst_orb',
       vcp_flow: 'view_vcp_flow', pro: 'view_pro', meanrev: 'view_meanrev', tradelog: 'view_tradelog',
-      backtest: 'view_backtest', admin: 'view_admin'
+      backtest: 'view_backtest', montecarlo: 'view_montecarlo', admin: 'view_admin'
     };
     const targetEl = $(viewMap[t]);
     if (targetEl) targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -4995,6 +5075,48 @@ async function runBacktest() {
     resDiv.innerHTML = "Server connection error.";
   }
 }
+
+async function runMonteCarloSim() {
+  const btn = $('btn_mc');
+  const tbody = $('mc_body');
+  if (!tbody) return;
+  const params = new URLSearchParams({
+    spot: ($('mc_spot')?.value || '100').trim(),
+    strike: ($('mc_strike')?.value || '105').trim(),
+    vol_pct: ($('mc_vol')?.value || '20').trim(),
+    rate_pct: ($('mc_rate')?.value || '5').trim(),
+    time_yrs: ($('mc_time')?.value || '1').trim(),
+    n_paths: ($('mc_paths')?.value || '1000').trim(),
+    opt_type: ($('mc_type')?.value || 'CE').trim()
+  });
+
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Simulating...'; }
+  try {
+    const r = await fetch('/api/monte-carlo?' + params.toString(), { headers: { 'x-key': key } });
+    if (r.status === 401) {
+      openSubscriptionModal();
+      return;
+    }
+    const d = await r.json();
+    const rows = (d.methods || []).map(m => {
+      const badgeCls = m.var_reduction_x >= 1.5 ? 'tag-safe' : (m.var_reduction_x > 1.0 ? 'tag-blue' : 'tag-warn');
+      return `
+        <tr>
+          <td style="font-weight:800;color:var(--ink);">${esc(m.name)}</td>
+          <td style="color:var(--ok);font-weight:700;">₹${Number(m.price || 0).toFixed(4)}</td>
+          <td>${Number(m.variance || 0).toFixed(4)}</td>
+          <td><span class="tag ${badgeCls}">${Number(m.var_reduction_x || 1).toFixed(2)}x</span></td>
+          <td style="font-family:var(--font-sans);font-size:12px;color:var(--mute);white-space:normal;">${esc(m.desc || '')}</td>
+        </tr>`;
+    }).join('');
+    tbody.innerHTML = rows || '<tr><td colspan="5" style="text-align:center;padding:20px;">No simulation output.</td></tr>';
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '🎲 Run Simulation'; }
+  }
+}
+
 </script>
 </body>
 </html>
