@@ -1102,6 +1102,28 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
   <!-- LOGGED-IN APPLICATION DASHBOARD (HIDDEN UNTIL TRIAL, SUBSCRIBER KEY, OR ADMIN LOGIN) -->
   <div id="app_dashboard_view" style="display:none;">
 
+  <!-- GLOBAL MARKET TREND COMPASS (NIFTY, BANKNIFTY, SENSEX + WORLD NEWS AI MOOD) -->
+  <div class="bot-dock" style="background:linear-gradient(135deg, rgba(18,24,36,0.98), rgba(24,32,48,0.98));border:1px solid rgba(56,97,251,0.4);margin-bottom:18px;padding:14px 16px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+      <div>
+        <h3 style="font-size:15px;font-weight:800;display:flex;align-items:center;gap:8px;">
+          <span>🧭 Global Market Trend Compass (NIFTY • BANKNIFTY • SENSEX)</span>
+          <span class="tag tag-blue" id="compass_time">Click Refresh</span>
+        </h3>
+        <p style="font-size:11.5px;color:var(--mute);margin-top:2px;">
+          4 पिलर्स का संयुक्त स्कोर (-100 से +100): <b>35% Technicals</b> + <b>25% Breadth/Order Flow</b> + <b>15% PCR/OI</b> + <b>25% World News (AI)</b>
+        </p>
+      </div>
+      <button class="btn btn-success" id="btn_compass" style="padding:7px 14px;font-size:12px;" onclick="loadMarketCompass()">🔄 Refresh Market Compass</button>
+    </div>
+
+    <div id="compass_cards_grid" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(260px, 1fr));gap:12px;margin-bottom:12px;">
+      <div style="color:var(--mute);font-size:12px;padding:8px 0;">डेटा लोड करने के लिए ऊपर "Refresh Market Compass" दबाएं...</div>
+    </div>
+
+    <div id="compass_news_box" style="display:none;background:var(--card);border:1px dashed var(--border-light);border-radius:10px;padding:10px 12px;font-size:12px;line-height:1.6;"></div>
+  </div>
+
   <!-- KPI Metrics Ribbon -->
   <div class="kpi-grid">
     <div class="kpi-card success">
@@ -4531,6 +4553,9 @@ async function loadVcpAndOrderFlowHub() {
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px;font-family:var(--font-mono);">
             <div><span style="color:var(--mute);">Action:</span> <b>${esc(act)}</b></div>
             <div><span style="color:var(--mute);">Net Delta:</span> <b>${r.net_delta_pct >= 0 ? '+' : ''}${r.net_delta_pct ?? 0}%</b></div>
+            <div><span style="color:var(--mute);">Cum CVD:</span> <b>${r.cum_cvd ?? 0}</b></div>
+            <div><span style="color:var(--mute);">CVD Div:</span> <span>${esc(r.cvd_divergence || 'NONE')}</span></div>
+            <div><span style="color:var(--mute);">Key High/Low:</span> <b>₹${r.key_levels?.pivot_high_20d ?? '-'} / ₹${r.key_levels?.pivot_low_20d ?? '-'}</b></div>
             <div><span style="color:var(--mute);">Delta Flip:</span> <span>${esc(r.delta_flip || 'NONE')}</span></div>
             <div><span style="color:var(--mute);">Stacking:</span> <span>${esc(r.delta_stacking || 'NONE')}</span></div>
             <div style="grid-column:span 2;"><span style="color:var(--mute);">Absorption:</span> <span>${esc(r.absorption || 'NONE')}</span></div>
@@ -5114,6 +5139,77 @@ async function runMonteCarloSim() {
     tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '🎲 Run Simulation'; }
+  }
+}
+
+
+
+async function loadMarketCompass() {
+  const btn = $('btn_compass');
+  const grid = $('compass_cards_grid');
+  const newsBox = $('compass_news_box');
+  const timeEl = $('compass_time');
+  if (!grid) return;
+
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Analyzing Global Mood...'; }
+  try {
+    const r = await fetch('/api/market-compass', { headers: { 'x-key': key } });
+    if (r.status === 401) {
+      openSubscriptionModal();
+      return;
+    }
+    const d = await r.json();
+    if (timeEl && d.as_of_ist) timeEl.textContent = `Updated: ${d.as_of_ist}`;
+
+    const idxs = d.indices || [];
+    grid.innerHTML = idxs.map(x => {
+      const mColor = x.mood === 'BULLISH' ? 'var(--ok)' : (x.mood === 'BEARISH' ? 'var(--danger)' : 'var(--warn)');
+      const tagCls = x.mood === 'BULLISH' ? 'tag-safe' : (x.mood === 'BEARISH' ? 'tag-hot' : 'tag-warn');
+      const chgCol = x.change_pct >= 0 ? 'var(--ok)' : 'var(--danger)';
+      const chgSign = x.change_pct > 0 ? '+' : '';
+      const p = x.pillars || {};
+      return `
+        <div style="background:var(--card);border:1px solid var(--border-light);border-radius:12px;padding:12px 14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <div>
+              <b style="font-size:15px;font-family:var(--font-mono);color:var(--ink);">${esc(x.name)}</b>
+              <div style="font-size:12px;font-family:var(--font-mono);color:var(--mute);">
+                ₹${Number(x.ltp || 0).toLocaleString('en-IN')}
+                <span style="color:${chgCol};font-weight:700;">(${chgSign}${Number(x.change_pct || 0).toFixed(2)}%)</span>
+              </div>
+            </div>
+            <div style="text-align:right;">
+              <span class="tag ${tagCls}">${esc(x.mood_badge)}</span>
+              <div style="font-size:13px;font-weight:800;font-family:var(--font-mono);color:${mColor};margin-top:3px;">
+                Score: ${x.final_score > 0 ? '+' : ''}${x.final_score}/100
+              </div>
+            </div>
+          </div>
+          <div style="font-size:11px;color:var(--mute);line-height:1.5;border-top:1px solid rgba(255,255,255,0.06);padding-top:6px;">
+            <div>• <b>Tech (${p.technicals >= 0 ? '+' : ''}${p.technicals}):</b> ${esc(x.vwap_note)} | ${esc(x.ema_note)}</div>
+            <div>• <b>Breadth (${p.breadth_flow >= 0 ? '+' : ''}${p.breadth_flow})</b> | <b>World News (${p.world_news >= 0 ? '+' : ''}${p.world_news})</b></div>
+          </div>
+        </div>`;
+    }).join('') || '<div style="color:var(--mute);">कोई इंडेक्स डेटा नहीं मिला।</div>';
+
+    if (newsBox && d.news) {
+      const n = d.news;
+      const nCol = n.label === 'BULLISH' ? 'var(--ok)' : (n.label === 'BEARISH' ? 'var(--danger)' : 'var(--warn)');
+      const hlHtml = (n.headlines || []).slice(0, 4).map(h => `• ${esc(h)}`).join('<br>');
+      newsBox.style.display = 'block';
+      newsBox.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+          <b style="color:var(--ink);">🌍 World News &amp; Global Cues (AI Sentiment)</b>
+          <span style="font-family:var(--font-mono);font-weight:800;color:${nCol};">${esc(n.label)} (${n.score > 0 ? '+' : ''}${n.score}/100)</span>
+        </div>
+        <div style="color:var(--ink);white-space:pre-line;margin-bottom:6px;">${esc(n.summary || '')}</div>
+        <div style="color:var(--mute);font-size:11px;border-top:1px solid rgba(255,255,255,0.06);padding-top:6px;">${hlHtml}</div>
+      `;
+    }
+  } catch (e) {
+    grid.innerHTML = `<div style="color:var(--danger);font-size:12px;">Error: ${esc(e.message)}</div>`;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '🔄 Refresh Market Compass'; }
   }
 }
 
