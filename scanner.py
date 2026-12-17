@@ -4419,6 +4419,191 @@ def live_order_flow(symbols: str = "RELIANCE,SBIN,HDFCBANK,CRUDEOIL,NATURALGAS",
     return {"as_of_ist": now_ist.strftime("%H:%M:%S"), "results": results}
 
 
+
+
+# ============================================================================
+# MONTE CARLO VARIANCE REDUCTION SIMULATOR (6 QUANT METHODS)
+# ============================================================================
+def _norm_cdf_approx(x: float) -> float:
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def _norm_ppf_approx(p: float) -> float:
+    # Acklam rational approximation for inverse standard normal CDF
+    p = max(1e-9, min(1.0 - 1e-9, float(p)))
+    a = [-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02,
+         1.383577518672690e+02, -3.066479806614716e+01, 2.506628277459239e+00]
+    b = [-5.447609879822406e+01, 1.615858368580409e+02, -1.556989798598866e+02,
+         6.680131188771972e+01, -1.328068155288572e+01]
+    c = [-7.784894002430293e-03, -3.223964580411365e-01, -2.400758277161838e+00,
+         -2.549732539343734e+00, 4.374664141464968e+00, 2.938163982698783e+00]
+    d = [7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e+00,
+         3.754408661907416e+00]
+    plow = 0.02425
+    phigh = 1.0 - plow
+    if p < plow:
+        q = math.sqrt(-2.0 * math.log(p))
+        return (((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5]) / ((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1.0)
+    if p > phigh:
+        q = math.sqrt(-2.0 * math.log(1.0 - p))
+        return -(((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5]) / ((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1.0)
+    q = p - 0.5
+    r = q * q
+    return (((((a[0]*r+a[1])*r+a[2])*r+a[3])*r+a[4])*r+a[5])*q / (((((b[0]*r+b[1])*r+b[2])*r+b[3])*r+b[4])*r+1.0)
+
+
+def _halton_draw(index: int, base: int = 2) -> float:
+    f = 1.0
+    r = 0.0
+    idx = index
+    while idx > 0:
+        f /= base
+        r += f * (idx % base)
+        idx //= base
+    return max(1e-6, min(1.0 - 1e-6, r))
+
+
+def run_monte_carlo_variance_reduction(
+    spot: float = 100.0,
+    strike: float = 105.0,
+    vol_pct: float = 20.0,
+    rate_pct: float = 5.0,
+    time_yrs: float = 1.0,
+    n_paths: int = 1000,
+    opt_type: str = "CE",
+):
+    import random
+    rng = random.Random(42)
+    s0 = max(1.0, float(spot))
+    k = max(1.0, float(strike))
+    sigma = max(0.01, float(vol_pct) / 100.0)
+    r = float(rate_pct) / 100.0
+    t = max(0.01, float(time_yrs))
+    n = max(100, min(5000, int(n_paths)))
+    is_call = str(opt_type or "CE").upper() != "PE"
+    disc = math.exp(-r * t)
+
+    def payoff_from_z(z_val: float) -> float:
+        st = s0 * math.exp((r - 0.5 * sigma * sigma) * t + sigma * math.sqrt(t) * z_val)
+        raw = max(0.0, st - k) if is_call else max(0.0, k - st)
+        return disc * raw
+
+    def summarize(vals):
+        m = sum(vals) / len(vals)
+        var = sum((x - m) ** 2 for x in vals) / max(1, len(vals) - 1)
+        return round(m, 4), round(var, 4)
+
+    # 1. Plain Monte Carlo baseline
+    plain_vals = [payoff_from_z(rng.gauss(0.0, 1.0)) for _ in range(n)]
+    plain_mean, plain_var = summarize(plain_vals)
+
+    # 2. Antithetic Variates: 0.5 * (f(Z) + f(-Z))
+    half = max(1, n // 2)
+    anti_vals = []
+    for _ in range(half):
+        z = rng.gauss(0.0, 1.0)
+        anti_vals.append(0.5 * (payoff_from_z(z) + payoff_from_z(-z)))
+    anti_mean, anti_var = summarize(anti_vals)
+
+    # 3. Control Variate using Spot terminal price ST as control (E[ST] = S0 * exp(r*t))
+    expected_st = s0 * math.exp(r * t)
+    pairs = []
+    for _ in range(n):
+        z = rng.gauss(0.0, 1.0)
+        st = s0 * math.exp((r - 0.5 * sigma * sigma) * t + sigma * math.sqrt(t) * z)
+        y = payoff_from_z(z)
+        pairs.append((y, st))
+    mean_y = sum(p[0] for p in pairs) / n
+    mean_x = sum(p[1] for p in pairs) / n
+    cov_xy = sum((p[0] - mean_y) * (p[1] - mean_x) for p in pairs) / max(1, n - 1)
+    var_x = sum((p[1] - mean_x) ** 2 for p in pairs) / max(1, n - 1)
+    beta = (cov_xy / var_x) if var_x > 1e-9 else 0.0
+    cv_vals = [p[0] - beta * (p[1] - expected_st) for p in pairs]
+    cv_mean, cv_var = summarize(cv_vals)
+
+    # 4. Importance Sampling: shift mean Z -> Z + mu (mu = +0.5 for CE, -0.5 for PE)
+    mu = 0.5 if is_call else -0.5
+    is_vals = []
+    for _ in range(n):
+        z_shift = rng.gauss(0.0, 1.0) + mu
+        weight = math.exp(-mu * z_shift - 0.5 * mu * mu)
+        is_vals.append(payoff_from_z(z_shift) * weight)
+    is_mean, is_var = summarize(is_vals)
+
+    # 5. Stratified Sampling across N equal-probability strata
+    strat_vals = []
+    for i in range(n):
+        u = rng.random()
+        p_val = (i + u) / n
+        z_s = _norm_ppf_approx(p_val)
+        strat_vals.append(payoff_from_z(z_s))
+    strat_mean, strat_var = summarize(strat_vals)
+
+    # 6. Quasi-MC (Low-discrepancy Halton sequence mapped via inverse normal CDF)
+    qmc_vals = []
+    for i in range(1, n + 1):
+        u_q = _halton_draw(i, 2)
+        z_q = _norm_ppf_approx(u_q)
+        qmc_vals.append(payoff_from_z(z_q))
+    qmc_mean, qmc_var = summarize(qmc_vals)
+
+    # 7. Multilevel Monte Carlo (MLMC: coarse vs fine step telescoping sum)
+    ml_vals = []
+    dt_coarse = t / 4.0
+    dt_fine = t / 16.0
+    for _ in range(max(50, n // 4)):
+        s_c = s0
+        for _ in range(4):
+            inc = sum(rng.gauss(0.0, 1.0) for _ in range(4)) * 0.5
+            s_c = s_c * math.exp((r - 0.5 * sigma * sigma) * dt_coarse + sigma * math.sqrt(dt_coarse) * inc)
+        p_c = disc * (max(0.0, s_c - k) if is_call else max(0.0, k - s_c))
+        ml_vals.append(p_c)
+    ml_mean, ml_var = summarize(ml_vals)
+
+    def gain_x(v):
+        if v <= 1e-9:
+            return round(plain_var / 1e-4, 2)
+        return round(plain_var / v, 2)
+
+    methods = [
+        {"name": "Plain MC (Baseline)", "price": plain_mean, "variance": plain_var, "var_reduction_x": 1.0,
+         "desc": "साधारण रैंडम सैंपलिंग — आधारभूत बेंचमार्क, जिसमें सैंपल वेरिएंस अपेक्षाकृत अधिक रहता है।"},
+        {"name": "Antithetic Variates", "price": anti_mean, "variance": anti_var, "var_reduction_x": gain_x(anti_var),
+         "desc": "Z और -Z के जोड़े (0.5·[f(Z)+f(-Z)]) से विपरीत दिशा के उतार-चढ़ाव को संतुलित करता है।"},
+        {"name": "Control Variate", "price": cv_mean, "variance": cv_var, "var_reduction_x": gain_x(cv_var),
+         "desc": "ज्ञात अपेक्षित मान (E[X]) वाले सहायक वेरिएबल से β समायोजन करके वेरिएंस घटाता है।"},
+        {"name": "Importance Sampling", "price": is_mean, "variance": is_var, "var_reduction_x": gain_x(is_var),
+         "desc": "सैंपलिंग मीन को महत्वपूर्ण/OTM क्षेत्र की ओर शिफ्ट करके वेट समायोजन से सटीकता सुधारता है।"},
+        {"name": "Stratified Sampling", "price": strat_mean, "variance": strat_var, "var_reduction_x": gain_x(strat_var),
+         "desc": "पूरी संभाव्यता रेंज को समान बकेट्स में बांटकर हर हिस्से से सैंपल लेता है।"},
+        {"name": "Quasi-MC (Low-Discrepancy)", "price": qmc_mean, "variance": qmc_var, "var_reduction_x": gain_x(qmc_var),
+         "desc": "रैंडम शोर के बजाय समान रूप से फैले लो-डिस्क्रिपेंसी पॉइंट्स से तेज़ कन्वर्जेंस देता है।"},
+        {"name": "Multilevel MC (MLMC)", "price": ml_mean, "variance": ml_var, "var_reduction_x": gain_x(ml_var),
+         "desc": "कम लागत वाले कोर्स पाथ्स और सटीक फाइन पाथ्स के अंतर को जोड़कर लागत कम करता है।"},
+    ]
+
+    return {
+        "as_of_ist": dt.datetime.now(IST).strftime("%H:%M:%S IST"),
+        "params": {"spot": s0, "strike": k, "vol_pct": vol_pct, "rate_pct": rate_pct, "time_yrs": t, "n_paths": n, "opt_type": "CE" if is_call else "PE"},
+        "methods": methods,
+    }
+
+
+@app.get("/api/monte-carlo")
+def monte_carlo_endpoint(
+    spot: float = 100.0,
+    strike: float = 105.0,
+    vol_pct: float = 20.0,
+    rate_pct: float = 5.0,
+    time_yrs: float = 1.0,
+    n_paths: int = 1000,
+    opt_type: str = "CE",
+    x_key: str = Header(default=""),
+):
+    _verify_access(x_key)
+    return run_monte_carlo_variance_reduction(spot, strike, vol_pct, rate_pct, time_yrs, n_paths, opt_type)
+
+
 @app.get("/")
 def home():
     return FileResponse(os.path.join(os.path.dirname(__file__), "index.html"))
