@@ -4583,6 +4583,10 @@ async function loadVcpAndOrderFlowHub() {
             <div><span>Contractions:</span> ${esc(cStr)}</div>
             <div><span>Vol Dry-Up:</span> ${v.vol_dryup_ratio ?? '-'}x</div>
             <div><span>Pivot High (20d):</span> <b>₹${v.pivot_high ?? '-'}</b></div>
+            <div><span>Tight SL (≤7%):</span> <b style="color:var(--danger);">₹${v.tight_sl ?? '-'}</b> <span style="font-size:10px;color:var(--mute);">(-${v.sl_pct ?? 7}%)</span></div>
+            <div><span>Stage 2 Template:</span> <b>${v.stage2_pass_count ?? 0}/8</b></div>
+            <div><span>RS vs NIFTY:</span> <b style="color:${(v.rs_vs_nifty_pct ?? 0) >= 0 ? 'var(--ok)' : 'var(--danger)'};">${(v.rs_vs_nifty_pct ?? 0) >= 0 ? '+' : ''}${v.rs_vs_nifty_pct ?? 0}%</b></div>
+            <div><span>Breakout Vol Req:</span> <b>${v.breakout_vol_mult ?? 1.5}x (50d)</b></div>
             <div><span>RSI / 200-EMA:</span> ${s.rsi14 ?? '-'} / ₹${s.ema200 ?? '-'}</div>
           </div>
           <button class="btn btn-outline" style="padding:6px 10px;font-size:11.5px;" onclick="openChartInBox('pro_chart_box', 'pro_tv_inner', '${esc(s.symbol)}', 'D');switchTab('pro');">📊 Open Daily Chart</button>
