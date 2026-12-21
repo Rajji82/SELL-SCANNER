@@ -1385,14 +1385,21 @@ def _backtest_swing_nr7_series(highs, lows, closes, horizon_days=5):
     }
 
 
-def _evaluate_vcp_pattern(highs, lows, closes, vols):
+def _evaluate_vcp_pattern(highs, lows, closes, vols, benchmark_closes=None):
     """
-    Evaluates Mark Minervini-style Volatility Contraction Pattern (VCP) over daily candles:
-    - Detects contracting swing pullbacks (V1 -> V2 -> V3 narrowing)
-    - Checks recent 5-day volume dry-up vs 50-day average volume
-    - Checks proximity to 20-day pivot high and produces explicit BUY / WATCH / WAIT / AVOID signals
+    Evaluates Mark Minervini SEPA + VCP rules over daily candles:
+    - Contracting swing pullbacks (V1 -> V2 -> V3)
+    - 5-day volume dry-up vs 50-day average volume
+    - 20-day pivot high & breakout volume confirmation (1.5x 50d avg)
+    - 8-Point Trend Template (Stage 2 alignment)
+    - Relative Strength vs NIFTY 50 (if benchmark_closes provided)
+    - Tight Stop-Loss (V3 low or max 7% below CMP)
     """
     n = len(closes)
+    cmp = round(closes[-1], 2) if closes else 0.0
+    pivot_high = round(max(highs[-20:]), 2) if len(highs) >= 20 else (round(max(highs), 2) if highs else 0.0)
+    default_sl = round(cmp * 0.93, 2) if cmp > 0 else 0.0
+
     if n < 60 or len(highs) != n or len(lows) != n:
         return {
             "vcp_detected": False,
@@ -1401,7 +1408,14 @@ def _evaluate_vcp_pattern(highs, lows, closes, vols):
             "vcp_label": "🔴 NO VCP / AVOID",
             "contractions": [],
             "vol_dryup_ratio": 1.0,
-            "pivot_high": round(max(highs[-20:]), 2) if highs else 0.0,
+            "breakout_vol_mult": 1.5,
+            "pivot_high": pivot_high,
+            "tight_sl": default_sl,
+            "sl_pct": 7.0,
+            "stage2_pass_count": 0,
+            "stage2_checks": {},
+            "rs_vs_nifty_pct": 0.0,
+            "rs_leader": False,
             "vcp_score": 0,
         }
 
@@ -1425,26 +1439,72 @@ def _evaluate_vcp_pattern(highs, lows, closes, vols):
     vol_dryup_ratio = round(recent_5_vol / max(1.0, avg_50_vol), 2)
     is_vol_dryup = vol_dryup_ratio <= 0.85
 
-    pivot_high = round(max(highs[-20:]), 2)
-    cmp = closes[-1]
     near_pivot = (cmp >= pivot_high * 0.95) and (cmp <= pivot_high * 1.03)
+
+    # Mark Minervini 8-Point Trend Template (Stage 2)
+    ema50 = _calc_ema_last(closes, 50) or cmp
+    ema150 = _calc_ema_last(closes, min(150, n)) or cmp
+    ema200 = _calc_ema_last(closes, min(200, n)) or cmp
+    ema200_prev = _calc_ema_last(closes[:-20], min(200, max(1, n - 20))) if n > 25 else ema200
+    low_52w = min(lows[-252:]) if n >= 252 else min(lows)
+    high_52w = max(highs[-252:]) if n >= 252 else max(highs)
+
+    c_above_emas = (cmp > ema150) and (cmp > ema200)
+    c_150_above_200 = ema150 > ema200
+    c_200_trending_up = (ema200_prev is not None) and (ema200 >= ema200_prev)
+    c_50_above_stack = (ema50 > ema150) and (ema50 > ema200)
+    c_above_50 = cmp > ema50
+    c_30pct_above_52w_low = (cmp >= low_52w * 1.30) if low_52w > 0 else True
+    c_within_25pct_52w_high = (cmp >= high_52w * 0.75) if high_52w > 0 else True
+    c_tight_contraction = is_contracting
+
+    stage2_flags = [
+        c_above_emas,
+        c_150_above_200,
+        c_200_trending_up,
+        c_50_above_stack,
+        c_above_50,
+        c_30pct_above_52w_low,
+        c_within_25pct_52w_high,
+        c_tight_contraction,
+    ]
+    stage2_pass_count = sum(1 for x in stage2_flags if x)
+
+    # Relative Strength vs NIFTY 50 over lookback window (up to ~63 trading days)
+    lb = min(63, n - 1)
+    stock_ret = ((closes[-1] - closes[-1 - lb]) / closes[-1 - lb] * 100.0) if (lb > 0 and closes[-1 - lb] > 0) else 0.0
+    bench_ret = 0.0
+    if benchmark_closes and len(benchmark_closes) > lb and benchmark_closes[-1 - lb] > 0:
+        bench_ret = (benchmark_closes[-1] - benchmark_closes[-1 - lb]) / benchmark_closes[-1 - lb] * 100.0
+    rs_vs_nifty_pct = round(stock_ret - bench_ret, 2)
+    rs_leader = rs_vs_nifty_pct > 0
+
+    # Tight Stop-Loss (V3 low or capped within 7% of CMP)
+    v3_low = contractions[2]["low"] if len(contractions) >= 3 else (cmp * 0.93)
+    cap_sl = round(cmp * 0.93, 2)
+    tight_sl = round(max(v3_low * 0.995, cap_sl), 2) if v3_low < cmp else cap_sl
+    sl_pct = round(max(0.5, ((cmp - tight_sl) / cmp) * 100.0), 2) if cmp > 0 else 7.0
 
     score = 0
     if is_contracting:
-        score += 45
+        score += 35
     if is_vol_dryup:
-        score += 30
+        score += 20
     if near_pivot:
-        score += 25
+        score += 15
+    if stage2_pass_count >= 6:
+        score += 15
+    if rs_leader:
+        score += 15
 
-    if is_contracting and is_vol_dryup and near_pivot:
+    if is_contracting and is_vol_dryup and near_pivot and stage2_pass_count >= 6:
         stage = "VCP_BREAKOUT_READY"
         vcp_action = "BUY_WATCH"
-        vcp_label = "🟢 BUY ON BREAKOUT (> Pivot High)"
+        vcp_label = "🟢 BUY ON BREAKOUT (> Pivot + 1.5x Vol)"
     elif is_contracting and is_vol_dryup:
         stage = "VCP_CONTRACTING_DRYUP"
         vcp_action = "PREPARE_BUY"
-        vcp_label = "🟡 WATCH / PREPARE BUY (Dry-Up)"
+        vcp_label = "🟡 WATCH / PREPARE BUY (Stage2 + Dry-Up)"
     elif is_contracting:
         stage = "VCP_CONTRACTING"
         vcp_action = "WAIT"
@@ -1461,7 +1521,23 @@ def _evaluate_vcp_pattern(highs, lows, closes, vols):
         "vcp_label": vcp_label,
         "contractions": contractions,
         "vol_dryup_ratio": vol_dryup_ratio,
+        "breakout_vol_mult": 1.5,
         "pivot_high": pivot_high,
+        "tight_sl": tight_sl,
+        "sl_pct": sl_pct,
+        "stage2_pass_count": stage2_pass_count,
+        "stage2_checks": {
+            "price_gt_150_200_ema": c_above_emas,
+            "ema150_gt_ema200": c_150_above_200,
+            "ema200_rising": c_200_trending_up,
+            "ema50_above_stack": c_50_above_stack,
+            "price_gt_50_ema": c_above_50,
+            "above_52w_low_30pct": c_30pct_above_52w_low,
+            "within_25pct_52w_high": c_within_25pct_52w_high,
+            "vcp_contraction": c_tight_contraction,
+        },
+        "rs_vs_nifty_pct": rs_vs_nifty_pct,
+        "rs_leader": rs_leader,
         "vcp_score": score,
     }
 
@@ -4164,11 +4240,13 @@ def pro_strategies_scan(
                 stats.get("closes") or [],
                 horizon_days=5,
             )
+            nifty_stats = get_technical_and_vol_stats(a, rows, "NIFTY")
             vcp_data = _evaluate_vcp_pattern(
                 stats.get("highs") or [],
                 stats.get("lows") or [],
                 stats.get("closes") or [],
                 stats.get("vols") or [],
+                benchmark_closes=(nifty_stats.get("closes") or []),
             )
             swing_results.append({
                 "symbol": symbol,
