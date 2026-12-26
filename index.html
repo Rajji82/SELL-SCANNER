@@ -1276,7 +1276,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
 
       <!-- Hidden legacy tab buttons kept for compatibility with existing JS references -->
       <div style="display:none;">
-        <button id="tab_scan"></button><button id="tab_orderflow"></button><button id="tab_top20"></button>
+        <button id="tab_scan"></button><button id="tab_orderflow"></button><button id="tab_spike"></button><button id="tab_top20"></button>
         <button id="tab_signals"></button><button id="tab_custom"></button><button id="tab_inst_orb"></button>
         <button id="tab_vcp_flow"></button><button id="tab_pro"></button><button id="tab_mr"></button><button id="tab_tradelog"></button>
         <button id="tab_bt"></button><button id="tab_mc"></button><button id="tab_admin"></button>
@@ -1370,6 +1370,66 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
 
     <div id="of_container" class="of-grid">
       <div style="color:var(--mute);padding:20px;">Live Order Flow लोड हो रहा है...</div>
+    </div>
+  </div>
+
+  <!-- TAB 2.5: OPENING SPIKE & GAP RADAR (SAFE WATCHLIST FILTER) -->
+  <div id="view_spike" style="display:none;">
+    <div class="toolbar" style="justify-content:space-between;align-items:center;">
+      <div>
+        <h3 style="font-size:15px;font-weight:800;">🔥 Opening Spike &amp; Gap Radar (Safe Watchlist Filter)</h3>
+        <p style="font-size:12px;color:var(--mute);">
+          गैप % और वॉल्यूम स्पाइक को <b>FADE RISK</b> गार्ड के साथ दिखाने वाला रडार (बिना किसी अंधे CE/PE कॉल के)
+        </p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;flex:1 1 320px;justify-content:flex-end;">
+        <input type="text" id="spike_syms" value="RELIANCE,SBIN,INFY,HDFCBANK,TCS,ICICIBANK,LT,AXISBANK" style="max-width:320px;">
+        <button class="btn btn-success" id="btn_spike" onclick="loadOpeningSpike()">🔍 Scan Spikes</button>
+      </div>
+    </div>
+
+    <details class="tab-guide-box" open>
+      <summary>
+        <span>📘 Opening Spike & Gap Radar — मतलब, काम करने का तरीका, कब व कैसे यूज़ करें और मार्केट अनुमान</span>
+        <span class="tag tag-blue">GUIDE</span>
+      </summary>
+      <div class="tab-guide-grid">
+        <div class="tab-guide-item">
+          <b>1. इसका क्या मतलब है? (Meaning)</b>
+          <span>बाज़ार खुलने या सेशन के दौरान गैप % और वॉल्यूम स्पाइक को पहचानने वाला रडार, जो बड़े गैप + स्पाइक पर FADE RISK चेतावनी देता है।</span>
+        </div>
+        <div class="tab-guide-item">
+          <b>2. यह कैसे काम करता है? (How It Works)</b>
+          <span>यह पिछले क्लोज़ से गैप %, वॉल्यूम मल्टीप्लायर और Daily High/Low की उपलब्धता जांचकर EXPLOSIVE, STRONG, SPURT या FADE_RISK में वर्गीकृत करता है।</span>
+        </div>
+        <div class="tab-guide-item">
+          <b>3. कब यूज़ करना है? (When to Use)</b>
+          <span>ओपनिंग मिनट्स या दिन के दौरान यह देखने के लिए कि किस स्टॉक में असामान्य गतिविधि है और कहाँ फ़ेड/रिवर्सल का ख़तरा ज़्यादा है।</span>
+        </div>
+        <div class="tab-guide-item">
+          <b>4. कैसे यूज़ करें व मार्केट अनुमान (How to Use &amp; Market Expectation)</b>
+          <span><b>कैसे यूज़ करें:</b> सिंबल डालकर 'Scan Spikes' दबाएं; FADE RISK वाले स्टॉक्स में सीधे एंट्री न लें, बल्कि VWAP/ORB और CVD से पुष्टि करें।<br><b>मार्केट अनुमान:</b> बड़े गैप-अप या गैप-डाउन के बाद शुरुआती स्पाइक अक्सर फ़ेड हो सकते हैं, इसलिए कन्फ़र्मेशन और SL अनिवार्य है।</span>
+        </div>
+      </div>
+    </details>
+
+    <div class="trend-table-wrap">
+      <table class="trend-table">
+        <thead>
+          <tr>
+            <th>Symbol</th>
+            <th>LTP / Prev Close</th>
+            <th>Gap %</th>
+            <th>Vol Spike</th>
+            <th>Radar Tier</th>
+            <th>Watch Bias</th>
+            <th>HTF Levels</th>
+          </tr>
+        </thead>
+        <tbody id="spike_body">
+          <tr><td colspan="7" style="text-align:center;color:var(--mute);padding:20px;">"Scan Spikes" दबाएं...</td></tr>
+        </tbody>
+      </table>
     </div>
   </div>
 
@@ -2458,6 +2518,7 @@ const CATEGORY_TOOLS = {
   ],
   intraday: [
     { tab: 'inst_orb',  label: '5m ORB & Money Flow' },
+    { tab: 'spike',     label: '🔥 Opening Spike Radar' },
     { tab: 'signals',   label: 'Intraday (VWAP + ADX)' },
     { tab: 'custom',    label: '15m RSI + EMA25 + O=L/H' },
     { tab: 'orderflow', label: 'Live Market Depth Flow' }
@@ -2516,6 +2577,7 @@ function switchTab(t) {
   activeTab = t;
   $('tab_scan').classList.toggle('active', t === 'scanner');
   $('tab_orderflow').classList.toggle('active', t === 'orderflow');
+  $('tab_spike').classList.toggle('active', t === 'spike');
   $('tab_top20').classList.toggle('active', t === 'top20');
   $('tab_signals').classList.toggle('active', t === 'signals');
   $('tab_custom').classList.toggle('active', t === 'custom');
@@ -2530,6 +2592,7 @@ function switchTab(t) {
 
   $('view_scanner').style.display = t === 'scanner' ? 'block' : 'none';
   $('view_orderflow').style.display = t === 'orderflow' ? 'block' : 'none';
+  $('view_spike').style.display = t === 'spike' ? 'block' : 'none';
   $('view_top20').style.display = t === 'top20' ? 'block' : 'none';
   $('view_signals').style.display = t === 'signals' ? 'block' : 'none';
   $('view_custom').style.display = t === 'custom' ? 'block' : 'none';
@@ -2548,6 +2611,7 @@ function switchTab(t) {
   if (t === 'signals') loadStockSignals(false);
   if (t === 'custom') loadCustomStrategy(false);
   if (t === 'inst_orb') loadInstOrbScanner();
+  if (t === 'spike') loadOpeningSpike();
   if (t === 'vcp_flow') loadVcpAndOrderFlowHub();
   if (t === 'pro') loadProStrategies(false);
   if (t === 'meanrev') loadMeanReversion(false);
@@ -2565,7 +2629,7 @@ function switchTab(t) {
 
   if (window.innerWidth <= 768) {
     const viewMap = {
-      scanner: 'view_scanner', orderflow: 'view_orderflow', top20: 'view_top20',
+      scanner: 'view_scanner', orderflow: 'view_orderflow', spike: 'view_spike', top20: 'view_top20',
       signals: 'view_signals', custom: 'view_custom', inst_orb: 'view_inst_orb',
       vcp_flow: 'view_vcp_flow', pro: 'view_pro', meanrev: 'view_meanrev', tradelog: 'view_tradelog',
       backtest: 'view_backtest', montecarlo: 'view_montecarlo', admin: 'view_admin'
@@ -5214,6 +5278,40 @@ async function loadMarketCompass() {
     grid.innerHTML = `<div style="color:var(--danger);font-size:12px;">Error: ${esc(e.message)}</div>`;
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '🔄 Refresh Market Compass'; }
+  }
+}
+
+
+
+async function loadOpeningSpike() {
+  const syms = ($('spike_syms')?.value || '').trim();
+  const tbody = $('spike_body');
+  const btn = $('btn_spike');
+  if (!syms || !tbody) return;
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Scanning...'; }
+  try {
+    const r = await fetch('/api/opening-spike?symbols=' + encodeURIComponent(syms), { headers: { 'x-key': key } });
+    if (r.status === 401) { openSubscriptionModal(); return; }
+    const d = await r.json();
+    const rows = (d.results || []).map(x => {
+      const gCol = x.gap_pct >= 0 ? 'var(--ok)' : 'var(--danger)';
+      const tCls = x.tier === 'FADE_RISK' ? 'tag-hot' : (x.tier === 'EXPLOSIVE' ? 'tag-warn' : 'tag-blue');
+      return `
+        <tr>
+          <td style="font-weight:800;color:var(--ink);">${esc(x.symbol)}</td>
+          <td>₹${x.ltp} <span style="color:var(--mute);font-size:11px;">/ ₹${x.prev_close}</span></td>
+          <td style="color:${gCol};font-weight:700;">${x.gap_pct >= 0 ? '+' : ''}${x.gap_pct}%</td>
+          <td style="font-weight:700;">${x.vol_spike_x}x</td>
+          <td><span class="tag ${tCls}">${esc(x.badge)}</span></td>
+          <td style="font-family:var(--font-sans);font-size:12px;">${esc(x.bias)}</td>
+          <td style="font-size:11.5px;color:${x.htf_ready ? 'var(--ok)' : 'var(--danger)'};">${x.htf_ready ? `H:${x.prev_high} / L:${x.prev_low}` : 'Unavailable'}</td>
+        </tr>`;
+    }).join('');
+    tbody.innerHTML = rows || '<tr><td colspan="7" style="text-align:center;padding:20px;">No spike data.</td></tr>';
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '🔍 Scan Spikes'; }
   }
 }
 
