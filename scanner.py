@@ -4970,6 +4970,88 @@ def market_compass_endpoint(x_key: str = Header(default="")):
     }
 
 
+
+
+# ============================================================================
+# OPENING SPIKE & GAP RADAR (SAFE WATCHLIST FILTER — NO BLIND CALLS)
+# ============================================================================
+def _evaluate_opening_spike_item(a, rows, sym, now_ist):
+    tok, seg = get_token_for_symbol(rows, sym)
+    stats = get_technical_and_vol_stats(a, rows, sym)
+    prev_close = float(stats.get("last_close") or 0.0)
+    prev_high = float(stats.get("prev_high") or 0.0)
+    prev_low = float(stats.get("prev_low") or 0.0)
+    vols = stats.get("vols") or []
+    avg_vol_50 = (sum(vols[-50:]) / 50.0) if len(vols) >= 50 else (sum(vols) / max(1, len(vols)))
+
+    mkt = a.getMarketData("FULL", {seg: [tok]})
+    fetched = (mkt.get("data") or {}).get("fetched", [])
+    ltp = float(fetched[0].get("ltp") or prev_close) if fetched else prev_close
+    vol_now = float(fetched[0].get("tradeVolume") or 0.0) if fetched else 0.0
+
+    gap_pct = round(((ltp - prev_close) / prev_close) * 100.0, 2) if prev_close > 0 else 0.0
+    vol_spike_x = round(vol_now / max(1.0, avg_vol_50), 2) if avg_vol_50 > 0 else 1.0
+
+    # Safe fade-risk guard: large gap + extreme spike is flagged as FADE_RISK, not a blind buy
+    abs_gap = abs(gap_pct)
+    if abs_gap >= 4.0 and vol_spike_x >= 3.0:
+        tier = "FADE_RISK"
+        badge = "⚠️ FADE RISK (Gap/Spike)"
+        bias = "WAIT / NO BLIND ENTRY"
+    elif vol_spike_x >= 2.0 and abs_gap >= 1.0:
+        tier = "EXPLOSIVE"
+        badge = "🔥 EXPLOSIVE RADAR"
+        bias = "BULLISH WATCH" if gap_pct > 0 else "BEARISH WATCH"
+    elif vol_spike_x >= 1.3:
+        tier = "STRONG"
+        badge = "⚡ STRONG SPIKE"
+        bias = "BULLISH WATCH" if gap_pct > 0 else "BEARISH WATCH"
+    else:
+        tier = "SPURT"
+        badge = "📊 SPURT / NORMAL"
+        bias = "NEUTRAL"
+
+    htf_ok = (prev_high > 0 and prev_low > 0)
+    return {
+        "symbol": sym,
+        "exchange": seg,
+        "ltp": round(ltp, 2),
+        "prev_close": round(prev_close, 2),
+        "gap_pct": gap_pct,
+        "vol_spike_x": vol_spike_x,
+        "tier": tier,
+        "badge": badge,
+        "bias": bias,
+        "htf_ready": htf_ok,
+        "prev_high": prev_high,
+        "prev_low": prev_low,
+        "note": "Watchlist radar only — confirm VWAP/ORB & CVD before execution.",
+    }
+
+
+@app.get("/api/opening-spike")
+def opening_spike_radar(
+    symbols: str = "RELIANCE,SBIN,INFY,HDFCBANK,TCS,ICICIBANK,LT,AXISBANK",
+    x_key: str = Header(default=""),
+):
+    _verify_access(x_key)
+    now_ist = dt.datetime.now(IST)
+    selected = list(dict.fromkeys(part.strip().upper() for part in symbols.split(",") if part.strip()))[:15]
+    items = []
+    try:
+        with _scan_lock:
+            a, rows = api(), master()
+            for sym in selected:
+                try:
+                    items.append(_evaluate_opening_spike_item(a, rows, sym, now_ist))
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    items.sort(key=lambda x: x.get("vol_spike_x", 0), reverse=True)
+    return {"as_of_ist": now_ist.strftime("%H:%M:%S IST"), "results": items}
+
+
 @app.get("/")
 def home():
     return FileResponse(os.path.join(os.path.dirname(__file__), "index.html"))
