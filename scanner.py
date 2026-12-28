@@ -5052,6 +5052,304 @@ def opening_spike_radar(
     return {"as_of_ist": now_ist.strftime("%H:%M:%S IST"), "results": items}
 
 
+
+
+# ============================================================================
+# TTK 5-MIN SELL-ONLY SNIPER (CCI + ATR + 200 EMA + 15m SUPERTREND + RSI < 50)
+# ============================================================================
+def _ttk_compute_ema_series(vals, period):
+    if not vals:
+        return []
+    k = 2.0 / (period + 1)
+    out = [float(vals[0])]
+    for v in vals[1:]:
+        out.append((float(v) * k) + (out[-1] * (1.0 - k)))
+    return out
+
+
+def _ttk_compute_rsi_series(closes, period=14):
+    n = len(closes)
+    out = [50.0] * n
+    if n <= period:
+        return out
+    deltas = [closes[i] - closes[i - 1] for i in range(1, n)]
+    gains = [max(d, 0.0) for d in deltas]
+    losses = [abs(min(d, 0.0)) for d in deltas]
+    avg_gain = sum(gains[:period]) / period
+    avg_loss = sum(losses[:period]) / period
+    out[period] = 100.0 if avg_loss == 0 else (100.0 - (100.0 / (1.0 + (avg_gain / avg_loss))))
+    for i in range(period, len(deltas)):
+        avg_gain = ((avg_gain * (period - 1)) + gains[i]) / period
+        avg_loss = ((avg_loss * (period - 1)) + losses[i]) / period
+        out[i + 1] = 100.0 if avg_loss == 0 else (100.0 - (100.0 / (1.0 + (avg_gain / avg_loss))))
+    return out
+
+
+def _ttk_compute_atr_series(highs, lows, closes, period=14):
+    n = len(closes)
+    out = [0.0] * n
+    if n < period + 1:
+        return out
+    trs = [highs[0] - lows[0]]
+    for i in range(1, n):
+        trs.append(max(
+            highs[i] - lows[i],
+            abs(highs[i] - closes[i - 1]),
+            abs(lows[i] - closes[i - 1]),
+        ))
+    atr = sum(trs[:period]) / period
+    out[period - 1] = atr
+    for i in range(period, n):
+        atr = ((atr * (period - 1)) + trs[i]) / period
+        out[i] = atr
+    return out
+
+
+def _ttk_compute_cci_series(highs, lows, closes, period=20):
+    n = len(closes)
+    out = [None] * n
+    if n < period:
+        return out
+    tps = [(highs[i] + lows[i] + closes[i]) / 3.0 for i in range(n)]
+    for i in range(period - 1, n):
+        window = tps[i - period + 1:i + 1]
+        sma = sum(window) / period
+        mad = sum(abs(x - sma) for x in window) / period
+        out[i] = 0.0 if mad == 0 else (tps[i] - sma) / (0.015 * mad)
+    return out
+
+
+def evaluate_ttk_sell_sniper(
+    candles_5m,
+    candles_15m,
+    now_ist,
+    cci_period=20,
+    atr_period=14,
+    atr_mult=2.0,
+    st_period=10,
+    st_factor=3.0,
+    rsi_period=14,
+    rsi_max=50.0,
+    rr_ratio=2.0,
+    use_ema_slope=False,
+    use_red_candle=True,
+):
+    """
+    Pure-Python (zero extra dependencies) equivalent of the TTK Sensex 5-Min SELL-ONLY Sniper [Fixed]
+    TradingView Pine Script. Evaluates closed 5m candles + 15m SuperTrend bearish confirmation.
+    """
+    closed_5m = _parse_closed_candles(candles_5m, now_ist, 5)
+    if len(closed_5m) < 210:
+        return {"signal": "UNAVAILABLE", "status": f"Need >=210 closed 5m candles (got {len(closed_5m)})"}
+
+    opens = [r[2] for r in closed_5m]
+    highs = [r[3] for r in closed_5m]
+    lows = [r[4] for r in closed_5m]
+    closes = [r[5] for r in closed_5m]
+
+    cci_s = _ttk_compute_cci_series(highs, lows, closes, cci_period)
+    atr_s = _ttk_compute_atr_series(highs, lows, closes, atr_period)
+    ema200_s = _ttk_compute_ema_series(closes, 200)
+    rsi_s = _ttk_compute_rsi_series(closes, rsi_period)
+
+    n = len(closed_5m)
+    trend_dir = [1] * n
+    trend_line = [None] * n
+    for i in range(n):
+        cci_val = cci_s[i]
+        prev_line = trend_line[i - 1] if i > 0 else None
+        up_band = lows[i] - atr_s[i] * atr_mult
+        dn_band = highs[i] + atr_s[i] * atr_mult
+        if cci_val is None:
+            trend_dir[i] = trend_dir[i - 1] if i > 0 else 1
+            trend_line[i] = prev_line
+            continue
+        if cci_val >= 0:
+            trend_dir[i] = 1
+            trend_line[i] = up_band if prev_line is None else max(up_band, prev_line)
+        else:
+            trend_dir[i] = -1
+            trend_line[i] = dn_band if prev_line is None else min(dn_band, prev_line)
+
+    # 15m SuperTrend confirmation
+    htf_st_dir = "NEUTRAL"
+    htf_st_val = 0.0
+    htf_bearish = True
+    closed_15m = _parse_closed_candles(candles_15m, now_ist, 15) if candles_15m else []
+    if len(closed_15m) >= st_period + 5:
+        h15 = [r[3] for r in closed_15m]
+        l15 = [r[4] for r in closed_15m]
+        c15 = [r[5] for r in closed_15m]
+        htf_st_dir, htf_st_val = _calc_supertrend(h15, l15, c15, st_period, st_factor)
+        htf_bearish = (htf_st_dir == "BEARISH")
+
+    last_ts_start, last_ts_end, o, h, l, c, _ = closed_5m[-1]
+    prev_dir = trend_dir[-2]
+    curr_dir = trend_dir[-1]
+    curr_line = trend_line[-1] or c
+    curr_atr = atr_s[-1]
+    curr_ema200 = ema200_s[-1]
+    curr_rsi = rsi_s[-1]
+
+    raw_sell = (curr_dir == -1 and prev_dir == 1)
+    below_ema = (c < curr_ema200)
+    rsi_ok = (curr_rsi < rsi_max)
+    slope_ok = (curr_ema200 < ema200_s[-6]) if (use_ema_slope and n >= 6) else True
+    candle_ok = (c < o) if use_red_candle else True
+
+    is_sell = raw_sell and below_ema and htf_bearish and rsi_ok and slope_ok and candle_ok
+
+    if is_sell:
+        risk = max(0.5, float((curr_line + curr_atr * 0.4) - c))
+        sl_price = round(c + risk, 2)
+        be_1_1 = round(c - risk, 2)
+        target_2r = round(c - (risk * rr_ratio), 2)
+        return {
+            "signal": "SELL",
+            "candle_start_ist": last_ts_start.strftime("%H:%M"),
+            "candle_end_ist": last_ts_end.isoformat(timespec="minutes"),
+            "entry": round(c, 2),
+            "close": round(c, 2),
+            "sl": sl_price,
+            "trailing_sl": sl_price,
+            "risk_pts": round(risk, 2),
+            "be_1_1": be_1_1,
+            "target_2r": target_2r,
+            "rsi14": round(curr_rsi, 2),
+            "ema200": round(curr_ema200, 2),
+            "trend_dir": "BEARISH",
+            "trend_line": round(curr_line, 2),
+            "htf_st_dir": htf_st_dir,
+            "htf_st_val": htf_st_val,
+            "atr14": round(curr_atr, 2),
+            "status": "SELL TRIGGERED (CCI+ATR Flip + <200 EMA + 15m ST Bearish)",
+        }
+
+    reasons = []
+    if curr_dir == 1:
+        reasons.append("5m TTK Bullish")
+    elif not raw_sell:
+        reasons.append("Already Bearish (no fresh flip)")
+    if not below_ema:
+        reasons.append("Above 200 EMA")
+    if not htf_bearish:
+        reasons.append(f"15m ST {htf_st_dir}")
+    if not rsi_ok:
+        reasons.append(f"RSI {curr_rsi:.1f} >= {rsi_max}")
+    if not candle_ok:
+        reasons.append("Green candle")
+
+    return {
+        "signal": "WAIT",
+        "candle_start_ist": last_ts_start.strftime("%H:%M"),
+        "candle_end_ist": last_ts_end.isoformat(timespec="minutes"),
+        "entry": round(c, 2),
+        "close": round(c, 2),
+        "sl": None,
+        "trailing_sl": None,
+        "risk_pts": None,
+        "be_1_1": None,
+        "target_2r": None,
+        "rsi14": round(curr_rsi, 2),
+        "ema200": round(curr_ema200, 2),
+        "trend_dir": "BEARISH" if curr_dir == -1 else "BULLISH",
+        "trend_line": round(curr_line, 2),
+        "htf_st_dir": htf_st_dir,
+        "htf_st_val": htf_st_val,
+        "atr14": round(curr_atr, 2),
+        "status": " | ".join(reasons) if reasons else "No SELL trigger",
+    }
+
+
+@app.get("/api/ttk-sell-sniper")
+def ttk_sell_sniper_scan(
+    symbols: str = "SENSEX,NIFTY,BANKNIFTY,RELIANCE,SBIN,INFY,HDFCBANK",
+    rsi_max: float = 50.0,
+    atr_mult: float = 2.0,
+    st_factor: float = 3.0,
+    use_ema_slope: bool = False,
+    use_red_candle: bool = True,
+    x_key: str = Header(default=""),
+):
+    """
+    Runs TTK 5-Min SELL-ONLY Sniper across Index (SENSEX, NIFTY, BANKNIFTY) and F&O stocks.
+    Sends Telegram alert automatically when a fresh SELL signal triggers.
+    """
+    _verify_access(x_key)
+    selected = list(dict.fromkeys(part.strip().upper() for part in symbols.split(",") if part.strip()))[:15]
+    if not selected:
+        raise HTTPException(422, "Supply 1 to 15 symbols")
+
+    now = dt.datetime.now(IST)
+    start_5m = now - dt.timedelta(days=10)
+    start_15m = now - dt.timedelta(days=12)
+    results = []
+
+    for sym in selected:
+        item = {"symbol": sym}
+        try:
+            with _scan_lock:
+                a, rows = api(), master()
+                if sym == "SENSEX":
+                    tok, exch = "99919000", "BSE"
+                else:
+                    tok, exch = get_token_for_symbol(rows, sym)
+                item["exchange"] = exch
+
+                p5 = a.getCandleData({
+                    "exchange": exch,
+                    "symboltoken": tok,
+                    "interval": "FIVE_MINUTE",
+                    "fromdate": start_5m.strftime("%Y-%m-%d %H:%M"),
+                    "todate": now.strftime("%Y-%m-%d %H:%M"),
+                })
+                time.sleep(0.6)
+                p15 = a.getCandleData({
+                    "exchange": exch,
+                    "symboltoken": tok,
+                    "interval": "FIFTEEN_MINUTE",
+                    "fromdate": start_15m.strftime("%Y-%m-%d %H:%M"),
+                    "todate": now.strftime("%Y-%m-%d %H:%M"),
+                })
+                time.sleep(0.6)
+
+            if not p5.get("status"):
+                item.update(signal="UNAVAILABLE", status="5m candle fetch rejected")
+            else:
+                res = evaluate_ttk_sell_sniper(
+                    p5.get("data") or [],
+                    (p15.get("data") or []) if p15.get("status") else [],
+                    now,
+                    atr_mult=atr_mult,
+                    st_factor=st_factor,
+                    rsi_max=rsi_max,
+                    use_ema_slope=use_ema_slope,
+                    use_red_candle=use_red_candle,
+                )
+                item.update(res)
+                if res.get("signal") == "SELL":
+                    alert_key = f"TTK_SELL_{sym}_{res.get('candle_end_ist')}"
+                    if alert_key not in _sent_alerts:
+                        _sent_alerts.add(alert_key)
+                        msg = (
+                            f"🔴 *TTK 5m SELL-ONLY SNIPER: {sym} ({exch})*\n"
+                            f"🕒 Candle End: `{res.get('candle_end_ist')}`\n"
+                            f"💰 Entry: `₹{res.get('entry')}` | 200 EMA: `₹{res.get('ema200')}`\n"
+                            f"🛑 Stop-Loss: `₹{res.get('sl')}` (`{res.get('risk_pts')}` pts)\n"
+                            f"🛡️ 1:1 Breakeven: `₹{res.get('be_1_1')}` (Move SL to Cost)\n"
+                            f"🎯 Target (1:2): `₹{res.get('target_2r')}`\n"
+                            f"📊 RSI(14): `{res.get('rsi14')}` | 15m ST: `{res.get('htf_st_dir')}`"
+                        )
+                        send_telegram_raw(msg, broadcast_subscribers=True)
+                        log_bot(f"🔴 TTK SELL Sniper Alert: {sym} @ ₹{res.get('entry')} (SL: ₹{res.get('sl')})")
+        except Exception as e:
+            reset_session()
+            item.update(signal="UNAVAILABLE", status=str(e)[:100])
+        results.append(item)
+
+    return {"as_of_ist": now.strftime("%Y-%m-%d %H:%M:%S IST"), "results": results}
+
+
 @app.get("/")
 def home():
     return FileResponse(os.path.join(os.path.dirname(__file__), "index.html"))
