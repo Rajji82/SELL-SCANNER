@@ -6,7 +6,76 @@
 <meta name="theme-color" content="#0b0e14">
 <meta name="mobile-web-app-capable" content="yes">
 <title>AlphaOption Pro | Scanner & Auto-Trading Bot</title>
-<script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
+<script type="text/javascript" src="https://s3.tradingview.com/tv.js">
+async function loadTtkSellSniper(isSilent = false) {
+  if (isRefreshingTab) return;
+  const syms = ($('ttk_syms')?.value || '').trim();
+  if (!syms) return;
+  const rsiMax = $('ttk_rsi_max')?.value || '50';
+  const atrMult = $('ttk_atr_mult')?.value || '2.0';
+  const stFactor = $('ttk_st_factor')?.value || '3.0';
+
+  isRefreshingTab = true;
+  const btn = $('btn_ttk_sell');
+  const tbody = $('ttk_body');
+  if (btn) { btn.disabled = true; btn.textContent = isSilent ? '⏳ Updating...' : '⏳ Scanning...'; }
+  if (!isSilent && tbody) {
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">5m CCI+ATR, 200 EMA, RSI और 15m SuperTrend जाँचा जा रहा है...</td></tr>';
+  }
+
+  try {
+    const url = `/api/ttk-sell-sniper?symbols=${encodeURIComponent(syms)}&rsi_max=${rsiMax}&atr_mult=${atrMult}&st_factor=${stFactor}`;
+    const r = await fetch(url, { headers: { 'x-key': key } });
+    if (r.status === 401) {
+      isRefreshingTab = false;
+      openSubscriptionModal();
+      return;
+    }
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || 'Failed to scan TTK SELL Sniper');
+
+    if ($('ttk_as_of') && d.as_of_ist) $('ttk_as_of').textContent = `Updated: ${d.as_of_ist}`;
+
+    let rowsHtml = '';
+    for (const s of (d.results || [])) {
+      let sigBadge = '<span class="tag tag-warn">🟡 WAIT</span>';
+      if (s.signal === 'SELL') sigBadge = '<span class="tag tag-hot">🔴 SELL</span>';
+      else if (s.signal === 'UNAVAILABLE') sigBadge = '<span class="tag tag-blue">N/A</span>';
+
+      const exchTag = s.exchange === 'BSE' ? '<span style="font-size:10px;color:var(--warn);margin-left:4px;">[BSE]</span>' : '';
+      const entryTxt = s.entry != null ? `₹${Number(s.entry).toFixed(2)}` : '-';
+      const emaTxt = s.ema200 != null ? `₹${Number(s.ema200).toFixed(2)}` : '-';
+      const slTxt = s.sl != null ? `₹${Number(s.sl).toFixed(2)} <span style="font-size:10px;color:var(--mute);">(${s.risk_pts} pts)</span>` : '-';
+      const beTxt = s.be_1_1 != null ? `₹${Number(s.be_1_1).toFixed(2)}` : '-';
+      const tgtTxt = s.target_2r != null ? `₹${Number(s.target_2r).toFixed(2)}` : '-';
+      const stColor = s.htf_st_dir === 'BEARISH' ? 'var(--danger)' : (s.htf_st_dir === 'BULLISH' ? 'var(--ok)' : 'var(--mute)');
+      const rsiTxt = s.rsi14 != null ? `${Number(s.rsi14).toFixed(1)}` : '-';
+
+      rowsHtml += `
+        <tr>
+          <td style="font-weight:800;color:var(--ink);">${esc(s.symbol)}${exchTag}</td>
+          <td>${sigBadge}</td>
+          <td>${entryTxt} <span style="color:var(--mute);font-size:11px;">/ ${emaTxt}</span></td>
+          <td style="color:var(--danger);font-weight:700;">${slTxt}</td>
+          <td style="color:var(--warn);font-weight:700;">${beTxt}</td>
+          <td style="color:var(--ok);font-weight:700;">${tgtTxt}</td>
+          <td>${rsiTxt} <span style="font-size:10.5px;color:${stColor};font-weight:700;">| ${esc(s.htf_st_dir || '-')}</span></td>
+          <td style="font-family:var(--font-sans);font-size:11.5px;color:var(--mute);white-space:normal;min-width:160px;">${esc(s.status || '')}</td>
+          <td><button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="openChartInBox('ttk_chart_box', 'ttk_tv_inner', '${esc(s.symbol)}', '5')">📊 5m</button></td>
+        </tr>`;
+    }
+    tbody.innerHTML = rowsHtml || '<tr><td colspan="9" style="text-align:center;padding:20px;">No results returned.</td></tr>';
+  } catch (e) {
+    if (!isSilent && tbody) {
+      tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
+    }
+  } finally {
+    isRefreshingTab = false;
+    if (btn) { btn.disabled = false; btn.textContent = '🔴 Scan SELL Sniper'; }
+  }
+}
+
+</script>
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
 <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -1277,7 +1346,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
       <!-- Hidden legacy tab buttons kept for compatibility with existing JS references -->
       <div style="display:none;">
         <button id="tab_scan"></button><button id="tab_orderflow"></button><button id="tab_spike"></button><button id="tab_top20"></button>
-        <button id="tab_signals"></button><button id="tab_custom"></button><button id="tab_inst_orb"></button>
+        <button id="tab_signals"></button><button id="tab_custom"></button><button id="tab_inst_orb"></button><button id="tab_ttk_sell"></button>
         <button id="tab_vcp_flow"></button><button id="tab_pro"></button><button id="tab_mr"></button><button id="tab_tradelog"></button>
         <button id="tab_bt"></button><button id="tab_mc"></button><button id="tab_admin"></button>
       </div>
@@ -1738,7 +1807,86 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     <div id="cust_chart_box" class="tv-frame-wrap" style="margin-top:16px;"></div>
   </div>
 
-  <!-- TAB 5.5: INSTITUTIONAL ORB & MONEY FLOW SCANNER (LIVE ANGEL ONE SMARTAPI + LIGHTWEIGHT CHARTS) -->
+    <!-- TAB: TTK 5-MIN SELL-ONLY SNIPER (CCI + ATR + 200 EMA + 15m SUPERTREND + RSI) -->
+  <div id="view_ttk_sell" style="display:none;">
+    <div class="toolbar">
+      <div class="input-group">
+        <input type="text" id="ttk_syms" value="SENSEX,NIFTY,BANKNIFTY,RELIANCE,SBIN,INFY,HDFCBANK" placeholder="Index & F&O symbols (e.g. SENSEX,NIFTY,RELIANCE)...">
+      </div>
+      <div style="width:130px;">
+        <select id="ttk_rsi_max">
+          <option value="40">RSI &lt; 40 (Strict)</option>
+          <option value="45">RSI &lt; 45 (Balanced)</option>
+          <option value="50" selected>RSI &lt; 50 (Active)</option>
+          <option value="55">RSI &lt; 55 (Wide)</option>
+        </select>
+      </div>
+      <div style="width:130px;">
+        <select id="ttk_atr_mult">
+          <option value="1.8">ATR x 1.8</option>
+          <option value="2.0" selected>ATR x 2.0</option>
+          <option value="2.2">ATR x 2.2</option>
+        </select>
+      </div>
+      <div style="width:140px;">
+        <select id="ttk_st_factor">
+          <option value="2.0">15m ST (10, 2.0)</option>
+          <option value="3.0" selected>15m ST (10, 3.0)</option>
+        </select>
+      </div>
+      <button class="btn btn-danger" id="btn_ttk_sell" onclick="loadTtkSellSniper(false)">🔴 Scan SELL Sniper</button>
+    </div>
+
+    <details class="tab-guide-box" open>
+      <summary>
+        <span>📘 TTK 5-Min SELL-ONLY Sniper — CCI + ATR + 200 EMA + 15m SuperTrend + RSI</span>
+        <span class="tag tag-hot">SELL ONLY</span>
+      </summary>
+      <div class="tab-guide-grid">
+        <div class="tab-guide-item">
+          <b>1. SELL कब ट्रिगर होता है?</b>
+          <span>5-मिनट पर CCI+ATR ट्रेंड लाइन Bullish से Bearish में पलटे + Close &lt; 200 EMA + 15m SuperTrend Bearish + RSI &lt; Max + Red Candle Close.</span>
+        </div>
+        <div class="tab-guide-item">
+          <b>2. 1:1 Breakeven &amp; 1:2 Target</b>
+          <span>लेबल पर Entry, SL Points, 1:1 Breakeven (SL को Cost पर लाएं), और 1:2 Target अपने-आप दिखता है। Telegram पर भी तुरंत अलर्ट जाता है।</span>
+        </div>
+      </div>
+    </details>
+
+    <div style="font-size:12px;color:var(--mute);margin-bottom:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+      <span>SENSEX / NIFTY / BANKNIFTY / F&amp;O Spot Charts <b style="color:var(--ok);margin-left:6px;">🟢 Auto-Refresh: ON (60s)</b></span>
+      <span id="ttk_as_of" style="font-family:var(--font-mono);color:var(--accent);"></span>
+    </div>
+
+    <div class="trend-table-wrap">
+      <table class="trend-table">
+        <thead>
+          <tr>
+            <th>Symbol</th>
+            <th>Signal</th>
+            <th>Entry / 200 EMA</th>
+            <th>Stop-Loss (Risk)</th>
+            <th>1:1 BE (Cost)</th>
+            <th>Target (1:2)</th>
+            <th>RSI / 15m ST</th>
+            <th>Status</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="ttk_body">
+          <tr>
+            <td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">
+              "Scan SELL Sniper" पर क्लिक करें...
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div id="ttk_chart_box" class="tv-frame-wrap" style="margin-top:16px;"></div>
+  </div>
+
+<!-- TAB 5.5: INSTITUTIONAL ORB & MONEY FLOW SCANNER (LIVE ANGEL ONE SMARTAPI + LIGHTWEIGHT CHARTS) -->
   <div id="view_inst_orb" style="display:none;">
     <div class="toolbar" style="justify-content:space-between;align-items:center;">
       <div>
@@ -2520,6 +2668,7 @@ const CATEGORY_TOOLS = {
     { tab: 'inst_orb',  label: '5m ORB & Money Flow' },
     { tab: 'spike',     label: '🔥 Opening Spike Radar' },
     { tab: 'signals',   label: 'Intraday (VWAP + ADX)' },
+    { tab: 'ttk_sell',  label: '🔴 TTK 5m SELL-ONLY Sniper' },
     { tab: 'custom',    label: '15m RSI + EMA25 + O=L/H' },
     { tab: 'orderflow', label: 'Live Market Depth Flow' }
   ],
@@ -2582,6 +2731,7 @@ function switchTab(t) {
   $('tab_signals').classList.toggle('active', t === 'signals');
   $('tab_custom').classList.toggle('active', t === 'custom');
   $('tab_inst_orb').classList.toggle('active', t === 'inst_orb');
+  if ($('tab_ttk_sell')) $('tab_ttk_sell').classList.toggle('active', t === 'ttk_sell');
   $('tab_vcp_flow').classList.toggle('active', t === 'vcp_flow');
   $('tab_pro').classList.toggle('active', t === 'pro');
   $('tab_mr').classList.toggle('active', t === 'meanrev');
@@ -2597,6 +2747,7 @@ function switchTab(t) {
   $('view_signals').style.display = t === 'signals' ? 'block' : 'none';
   $('view_custom').style.display = t === 'custom' ? 'block' : 'none';
   $('view_inst_orb').style.display = t === 'inst_orb' ? 'block' : 'none';
+  if ($('view_ttk_sell')) $('view_ttk_sell').style.display = t === 'ttk_sell' ? 'block' : 'none';
   $('view_vcp_flow').style.display = t === 'vcp_flow' ? 'block' : 'none';
   $('view_pro').style.display = t === 'pro' ? 'block' : 'none';
   $('view_meanrev').style.display = t === 'meanrev' ? 'block' : 'none';
@@ -2611,6 +2762,7 @@ function switchTab(t) {
   if (t === 'signals') loadStockSignals(false);
   if (t === 'custom') loadCustomStrategy(false);
   if (t === 'inst_orb') loadInstOrbScanner();
+  if (t === 'ttk_sell') loadTtkSellSniper(false);
   if (t === 'spike') loadOpeningSpike();
   if (t === 'vcp_flow') loadVcpAndOrderFlowHub();
   if (t === 'pro') loadProStrategies(false);
@@ -2630,7 +2782,7 @@ function switchTab(t) {
   if (window.innerWidth <= 768) {
     const viewMap = {
       scanner: 'view_scanner', orderflow: 'view_orderflow', spike: 'view_spike', top20: 'view_top20',
-      signals: 'view_signals', custom: 'view_custom', inst_orb: 'view_inst_orb',
+      signals: 'view_signals', custom: 'view_custom', inst_orb: 'view_inst_orb', ttk_sell: 'view_ttk_sell',
       vcp_flow: 'view_vcp_flow', pro: 'view_pro', meanrev: 'view_meanrev', tradelog: 'view_tradelog',
       backtest: 'view_backtest', montecarlo: 'view_montecarlo', admin: 'view_admin'
     };
@@ -2654,6 +2806,7 @@ setInterval(() => {
   if (activeTab === 'top20') loadNiftyTop20(true);
   else if (activeTab === 'signals') loadStockSignals(true);
   else if (activeTab === 'custom') loadCustomStrategy(true);
+  else if (activeTab === 'ttk_sell') loadTtkSellSniper(true);
 }, 60000);
 
 function getRiskRatingBadge(riskRating, verdictText = "") {
