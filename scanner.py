@@ -488,6 +488,7 @@ _last_brief_date = None
 _last_intraday_slot = None
 _orderflow_prev = {}
 _strangle_cap_cache = {"date": None, "data": {}}
+_buy_setup_first_seen = {"date": None, "data": {}}
 _manual_strangles = []
 _be_alert_cooldown = {}
 BE_ALERT_BUFFER_PCT = float(os.getenv("BE_ALERT_BUFFER_PCT", "1.5"))
@@ -1093,6 +1094,17 @@ def get_option_buying_setup(a, rows, sym, spot_price, stats):
     t1_profit = round((t1_price - opt_ltp) * lot_size)
     max_risk = round((opt_ltp - sl_price) * lot_size)
 
+    now_ist = dt.datetime.now(IST)
+    today_str = now_ist.date().isoformat()
+    if _buy_setup_first_seen["date"] != today_str:
+        _buy_setup_first_seen["date"] = today_str
+        _buy_setup_first_seen["data"] = {}
+    seen_key = f"{sym}_{strike_disp}_{opt_type}_{direction}"
+    if seen_key not in _buy_setup_first_seen["data"]:
+        _buy_setup_first_seen["data"][seen_key] = now_ist.strftime("%H:%M:%S IST")
+    first_seen_time = _buy_setup_first_seen["data"][seen_key]
+    updated_time = now_ist.strftime("%H:%M:%S IST")
+
     return {
         "direction": direction,
         "opt_type": opt_type,
@@ -1115,6 +1127,8 @@ def get_option_buying_setup(a, rows, sym, spot_price, stats):
         "reasons": reasons,
         "supertrend_dir": st_dir,
         "supertrend_val": st_val,
+        "signal_time": first_seen_time,
+        "updated_ist": updated_time,
     }
 
 
@@ -1690,8 +1704,11 @@ def get_10pct_strangle_metrics(a, rows, sym, spot_price):
     except Exception:
         total_cap = 0
 
+    margin_is_estimated = False
     if total_cap <= 0:
-        return None
+        # Fallback estimate for 1-lot stock option Short Strangle (~22% of contract value) so card always shows
+        total_cap = round(spot_price * lot_size * 0.22)
+        margin_is_estimated = True
 
     max_profit = round((pe_ltp + ce_ltp) * lot_size)
     roi_pct = round((max_profit / total_cap) * 100, 2) if total_cap > 0 else 0.0
@@ -1703,7 +1720,15 @@ def get_10pct_strangle_metrics(a, rows, sym, spot_price):
         "pe_ltp": round(pe_ltp, 2),
         "ce_ltp": round(ce_ltp, 2),
         "lot_size": lot_size,
+        "spot_price": round(spot_price, 2),
+        "ten_pct_move": round(spot_price * 0.10, 2),
+        "target_pe_level": round(target_pe, 2),
+        "target_ce_level": round(target_ce, 2),
+        "total_credit_per_share": round(pe_ltp + ce_ltp, 2),
+        "lower_be": round(pe_strike - (pe_ltp + ce_ltp), 2),
+        "upper_be": round(ce_strike + (pe_ltp + ce_ltp), 2),
         "capital_required": total_cap,
+        "margin_is_estimated": margin_is_estimated,
         "max_profit": max_profit,
         "roi_pct": roi_pct,
     }
@@ -5055,299 +5080,203 @@ def opening_spike_radar(
 
 
 # ============================================================================
-# TTK 5-MIN SELL-ONLY SNIPER (CCI + ATR + 200 EMA + 15m SUPERTREND + RSI < 50)
+# VIDEO MTF STRUCTURE + LIQUIDITY + FVG/OB RADAR (INTRADAY & SCALPER)
 # ============================================================================
-def _ttk_compute_ema_series(vals, period):
-    if not vals:
-        return []
-    k = 2.0 / (period + 1)
-    out = [float(vals[0])]
-    for v in vals[1:]:
-        out.append((float(v) * k) + (out[-1] * (1.0 - k)))
-    return out
-
-
-def _ttk_compute_rsi_series(closes, period=14):
+def _extract_fvgs_and_obs(highs, lows, closes):
+    fvgs = []
+    obs = []
     n = len(closes)
-    out = [50.0] * n
-    if n <= period:
-        return out
-    deltas = [closes[i] - closes[i - 1] for i in range(1, n)]
-    gains = [max(d, 0.0) for d in deltas]
-    losses = [abs(min(d, 0.0)) for d in deltas]
-    avg_gain = sum(gains[:period]) / period
-    avg_loss = sum(losses[:period]) / period
-    out[period] = 100.0 if avg_loss == 0 else (100.0 - (100.0 / (1.0 + (avg_gain / avg_loss))))
-    for i in range(period, len(deltas)):
-        avg_gain = ((avg_gain * (period - 1)) + gains[i]) / period
-        avg_loss = ((avg_loss * (period - 1)) + losses[i]) / period
-        out[i + 1] = 100.0 if avg_loss == 0 else (100.0 - (100.0 / (1.0 + (avg_gain / avg_loss))))
-    return out
+    for i in range(2, n):
+        # Bullish FVG: low[i] > high[i-2]
+        if lows[i] > highs[i - 2]:
+            fvgs.append({"type": "BULL_FVG", "low": round(highs[i - 2], 2), "high": round(lows[i], 2), "idx": i})
+        # Bearish FVG: high[i] < low[i-2]
+        if highs[i] < lows[i - 2]:
+            fvgs.append({"type": "BEAR_FVG", "low": round(highs[i], 2), "high": round(lows[i - 2], 2), "idx": i})
+
+    for i in range(1, n - 1):
+        # Bullish Order Block: bearish candle followed by strong bullish impulse
+        if closes[i] < closes[i - 1] and closes[i + 1] > highs[i]:
+            obs.append({"type": "BULL_OB", "low": round(lows[i], 2), "high": round(highs[i], 2), "idx": i})
+        # Bearish Order Block: bullish candle followed by strong bearish impulse
+        if closes[i] > closes[i - 1] and closes[i + 1] < lows[i]:
+            obs.append({"type": "BEAR_OB", "low": round(lows[i], 2), "high": round(highs[i], 2), "idx": i})
+
+    return fvgs[-3:], obs[-3:]
 
 
-def _ttk_compute_atr_series(highs, lows, closes, period=14):
-    n = len(closes)
-    out = [0.0] * n
-    if n < period + 1:
-        return out
-    trs = [highs[0] - lows[0]]
-    for i in range(1, n):
-        trs.append(max(
-            highs[i] - lows[i],
-            abs(highs[i] - closes[i - 1]),
-            abs(lows[i] - closes[i - 1]),
-        ))
-    atr = sum(trs[:period]) / period
-    out[period - 1] = atr
-    for i in range(period, n):
-        atr = ((atr * (period - 1)) + trs[i]) / period
-        out[i] = atr
-    return out
+def _detect_liquidity_sweep(highs, lows, closes, lookback=20):
+    if len(closes) < lookback + 2:
+        return "NONE", None, None
+    swing_high = max(highs[-lookback - 1:-1])
+    swing_low = min(lows[-lookback - 1:-1])
+    last_h, last_l, last_c = highs[-1], lows[-1], closes[-1]
+    if last_h > swing_high and last_c < swing_high:
+        return "BUY_SIDE_SWEEP_BEAR", round(swing_high, 2), round(swing_low, 2)
+    if last_l < swing_low and last_c > swing_low:
+        return "SELL_SIDE_SWEEP_BULL", round(swing_high, 2), round(swing_low, 2)
+    return "NONE", round(swing_high, 2), round(swing_low, 2)
 
 
-def _ttk_compute_cci_series(highs, lows, closes, period=20):
-    n = len(closes)
-    out = [None] * n
-    if n < period:
-        return out
-    tps = [(highs[i] + lows[i] + closes[i]) / 3.0 for i in range(n)]
-    for i in range(period - 1, n):
-        window = tps[i - period + 1:i + 1]
-        sma = sum(window) / period
-        mad = sum(abs(x - sma) for x in window) / period
-        out[i] = 0.0 if mad == 0 else (tps[i] - sma) / (0.015 * mad)
-    return out
-
-
-def evaluate_ttk_sell_sniper(
-    candles_5m,
-    candles_15m,
-    now_ist,
-    cci_period=20,
-    atr_period=14,
-    atr_mult=2.0,
-    st_period=10,
-    st_factor=3.0,
-    rsi_period=14,
-    rsi_max=50.0,
-    rr_ratio=2.0,
-    use_ema_slope=False,
-    use_red_candle=True,
-):
-    """
-    Pure-Python (zero extra dependencies) equivalent of the TTK Sensex 5-Min SELL-ONLY Sniper [Fixed]
-    TradingView Pine Script. Evaluates closed 5m candles + 15m SuperTrend bearish confirmation.
-    """
-    closed_5m = _parse_closed_candles(candles_5m, now_ist, 5)
-    if len(closed_5m) < 210:
-        return {"signal": "UNAVAILABLE", "status": f"Need >=210 closed 5m candles (got {len(closed_5m)})"}
-
-    opens = [r[2] for r in closed_5m]
-    highs = [r[3] for r in closed_5m]
-    lows = [r[4] for r in closed_5m]
-    closes = [r[5] for r in closed_5m]
-
-    cci_s = _ttk_compute_cci_series(highs, lows, closes, cci_period)
-    atr_s = _ttk_compute_atr_series(highs, lows, closes, atr_period)
-    ema200_s = _ttk_compute_ema_series(closes, 200)
-    rsi_s = _ttk_compute_rsi_series(closes, rsi_period)
-
-    n = len(closed_5m)
-    trend_dir = [1] * n
-    trend_line = [None] * n
-    for i in range(n):
-        cci_val = cci_s[i]
-        prev_line = trend_line[i - 1] if i > 0 else None
-        up_band = lows[i] - atr_s[i] * atr_mult
-        dn_band = highs[i] + atr_s[i] * atr_mult
-        if cci_val is None:
-            trend_dir[i] = trend_dir[i - 1] if i > 0 else 1
-            trend_line[i] = prev_line
-            continue
-        if cci_val >= 0:
-            trend_dir[i] = 1
-            trend_line[i] = up_band if prev_line is None else max(up_band, prev_line)
-        else:
-            trend_dir[i] = -1
-            trend_line[i] = dn_band if prev_line is None else min(dn_band, prev_line)
-
-    # 15m SuperTrend confirmation
-    htf_st_dir = "NEUTRAL"
-    htf_st_val = 0.0
-    htf_bearish = True
-    closed_15m = _parse_closed_candles(candles_15m, now_ist, 15) if candles_15m else []
-    if len(closed_15m) >= st_period + 5:
-        h15 = [r[3] for r in closed_15m]
-        l15 = [r[4] for r in closed_15m]
-        c15 = [r[5] for r in closed_15m]
-        htf_st_dir, htf_st_val = _calc_supertrend(h15, l15, c15, st_period, st_factor)
-        htf_bearish = (htf_st_dir == "BEARISH")
-
-    last_ts_start, last_ts_end, o, h, l, c, _ = closed_5m[-1]
-    prev_dir = trend_dir[-2]
-    curr_dir = trend_dir[-1]
-    curr_line = trend_line[-1] or c
-    curr_atr = atr_s[-1]
-    curr_ema200 = ema200_s[-1]
-    curr_rsi = rsi_s[-1]
-
-    raw_sell = (curr_dir == -1 and prev_dir == 1)
-    below_ema = (c < curr_ema200)
-    rsi_ok = (curr_rsi < rsi_max)
-    slope_ok = (curr_ema200 < ema200_s[-6]) if (use_ema_slope and n >= 6) else True
-    candle_ok = (c < o) if use_red_candle else True
-
-    is_sell = raw_sell and below_ema and htf_bearish and rsi_ok and slope_ok and candle_ok
-
-    if is_sell:
-        risk = max(0.5, float((curr_line + curr_atr * 0.4) - c))
-        sl_price = round(c + risk, 2)
-        be_1_1 = round(c - risk, 2)
-        target_2r = round(c - (risk * rr_ratio), 2)
+def _evaluate_mtf_mode_from_candles(candles, now_ist, interval_mins, mode_name, htf_label, ctf_label, ltf_label):
+    closed = _parse_closed_candles(candles, now_ist, interval_mins)
+    if len(closed) < 25:
         return {
-            "signal": "SELL",
-            "candle_start_ist": last_ts_start.strftime("%H:%M"),
-            "candle_end_ist": last_ts_end.isoformat(timespec="minutes"),
-            "entry": round(c, 2),
-            "close": round(c, 2),
-            "sl": sl_price,
-            "trailing_sl": sl_price,
-            "risk_pts": round(risk, 2),
-            "be_1_1": be_1_1,
-            "target_2r": target_2r,
-            "rsi14": round(curr_rsi, 2),
-            "ema200": round(curr_ema200, 2),
-            "trend_dir": "BEARISH",
-            "trend_line": round(curr_line, 2),
-            "htf_st_dir": htf_st_dir,
-            "htf_st_val": htf_st_val,
-            "atr14": round(curr_atr, 2),
-            "status": "SELL TRIGGERED (CCI+ATR Flip + <200 EMA + 15m ST Bearish)",
+            "mode": mode_name,
+            "sequence": f"{htf_label} -> {ctf_label} -> {ltf_label}",
+            "signal": "WAIT",
+            "score": 0,
+            "bias": "INSUFFICIENT_DATA",
+            "sweep": "NONE",
+            "poi_reaction": "NONE",
+            "entry_zone": None,
+            "sl": None,
+            "target": None,
         }
 
-    reasons = []
-    if curr_dir == 1:
-        reasons.append("5m TTK Bullish")
-    elif not raw_sell:
-        reasons.append("Already Bearish (no fresh flip)")
-    if not below_ema:
-        reasons.append("Above 200 EMA")
-    if not htf_bearish:
-        reasons.append(f"15m ST {htf_st_dir}")
-    if not rsi_ok:
-        reasons.append(f"RSI {curr_rsi:.1f} >= {rsi_max}")
-    if not candle_ok:
-        reasons.append("Green candle")
+    highs = [r[3] for r in closed]
+    lows = [r[4] for r in closed]
+    closes = [r[5] for r in closed]
+    cmp = closes[-1]
+
+    ema20 = _calc_ema_last(closes, 20) or cmp
+    ema50 = _calc_ema_last(closes, min(50, len(closes))) or cmp
+    if cmp > ema20 and ema20 >= ema50:
+        htf_bias = "BULLISH"
+    elif cmp < ema20 and ema20 <= ema50:
+        htf_bias = "BEARISH"
+    else:
+        htf_bias = "RANGE"
+
+    sweep, eq_high, eq_low = _detect_liquidity_sweep(highs, lows, closes, lookback=16)
+    fvgs, obs = _extract_fvgs_and_obs(highs, lows, closes)
+
+    poi_reaction = "NONE"
+    for g in reversed(fvgs):
+        if g["low"] <= cmp <= g["high"]:
+            poi_reaction = g["type"]
+            break
+    if poi_reaction == "NONE":
+        for o in reversed(obs):
+            if o["low"] <= cmp <= o["high"]:
+                poi_reaction = o["type"]
+                break
+
+    score = 0
+    if htf_bias in ("BULLISH", "BEARISH"):
+        score += 35
+    if sweep != "NONE":
+        score += 35
+    if poi_reaction != "NONE":
+        score += 30
+
+    signal = "WAIT"
+    if htf_bias == "BULLISH" and (sweep == "SELL_SIDE_SWEEP_BULL" or poi_reaction in ("BULL_FVG", "BULL_OB")):
+        signal = "BUY"
+    elif htf_bias == "BEARISH" and (sweep == "BUY_SIDE_SWEEP_BEAR" or poi_reaction in ("BEAR_FVG", "BEAR_OB")):
+        signal = "SELL"
+
+    recent_low = min(lows[-8:])
+    recent_high = max(highs[-8:])
+    if signal == "BUY":
+        sl = round(min(recent_low, cmp * 0.995), 2)
+        risk = max(0.5, cmp - sl)
+        target = round(cmp + (2.0 * risk), 2)
+    elif signal == "SELL":
+        sl = round(max(recent_high, cmp * 1.005), 2)
+        risk = max(0.5, sl - cmp)
+        target = round(cmp - (2.0 * risk), 2)
+    else:
+        sl = None
+        target = None
 
     return {
-        "signal": "WAIT",
-        "candle_start_ist": last_ts_start.strftime("%H:%M"),
-        "candle_end_ist": last_ts_end.isoformat(timespec="minutes"),
-        "entry": round(c, 2),
-        "close": round(c, 2),
-        "sl": None,
-        "trailing_sl": None,
-        "risk_pts": None,
-        "be_1_1": None,
-        "target_2r": None,
-        "rsi14": round(curr_rsi, 2),
-        "ema200": round(curr_ema200, 2),
-        "trend_dir": "BEARISH" if curr_dir == -1 else "BULLISH",
-        "trend_line": round(curr_line, 2),
-        "htf_st_dir": htf_st_dir,
-        "htf_st_val": htf_st_val,
-        "atr14": round(curr_atr, 2),
-        "status": " | ".join(reasons) if reasons else "No SELL trigger",
+        "mode": mode_name,
+        "sequence": f"{htf_label} -> {ctf_label} -> {ltf_label}",
+        "htf_bias": htf_bias,
+        "sweep": sweep,
+        "eq_high": eq_high,
+        "eq_low": eq_low,
+        "poi_reaction": poi_reaction,
+        "fvg_count": len(fvgs),
+        "ob_count": len(obs),
+        "signal": signal,
+        "score": score,
+        "cmp": round(cmp, 2),
+        "sl": sl,
+        "target": target,
     }
 
 
-@app.get("/api/ttk-sell-sniper")
-def ttk_sell_sniper_scan(
-    symbols: str = "SENSEX,NIFTY,BANKNIFTY,RELIANCE,SBIN,INFY,HDFCBANK",
-    rsi_max: float = 50.0,
-    atr_mult: float = 2.0,
-    st_factor: float = 3.0,
-    use_ema_slope: bool = False,
-    use_red_candle: bool = True,
+@app.get("/api/mtf-structure-scanner")
+def mtf_structure_scanner(
+    symbols: str = "RELIANCE,SBIN,INFY,HDFCBANK,TCS,ICICIBANK,LT,AXISBANK",
     x_key: str = Header(default=""),
 ):
     """
-    Runs TTK 5-Min SELL-ONLY Sniper across Index (SENSEX, NIFTY, BANKNIFTY) and F&O stocks.
-    Sends Telegram alert automatically when a fresh SELL signal triggers.
+    Video-based Analysis -> Confirmation -> Entry Sequence Scanner:
+    - Intraday: 4H/Daily Structure & Liquidity -> 1H/15m FVG & OB Reaction -> 1m/3m/5m Entry
+    - Scalper:  1H Structure & Liquidity -> 15m Sweep & FVG Reaction -> 1m/3m/5m Entry
     """
     _verify_access(x_key)
-    selected = list(dict.fromkeys(part.strip().upper() for part in symbols.split(",") if part.strip()))[:15]
-    if not selected:
-        raise HTTPException(422, "Supply 1 to 15 symbols")
-
-    now = dt.datetime.now(IST)
-    start_5m = now - dt.timedelta(days=10)
-    start_15m = now - dt.timedelta(days=12)
+    now_ist = dt.datetime.now(IST)
+    selected = list(dict.fromkeys(part.strip().upper() for part in symbols.split(",") if part.strip()))[:12]
     results = []
 
-    for sym in selected:
-        item = {"symbol": sym}
-        try:
-            with _scan_lock:
-                a, rows = api(), master()
-                if sym == "SENSEX":
-                    tok, exch = "99919000", "BSE"
-                else:
-                    tok, exch = get_token_for_symbol(rows, sym)
-                item["exchange"] = exch
+    try:
+        with _scan_lock:
+            a, rows = api(), master()
+            for sym in selected:
+                try:
+                    tok, seg = get_token_for_symbol(rows, sym)
+                    # Intraday CTF/HTF proxy via 15m candles + Daily liquidity
+                    res_15m = a.getCandleData({
+                        "exchange": seg, "symboltoken": tok, "interval": "FIFTEEN_MINUTE",
+                        "fromdate": (now_ist - dt.timedelta(days=10)).strftime("%Y-%m-%d 09:15"),
+                        "todate": now_ist.strftime("%Y-%m-%d %H:%M"),
+                    })
+                    time.sleep(0.35)
+                    c_15m = res_15m.get("data") or []
 
-                p5 = a.getCandleData({
-                    "exchange": exch,
-                    "symboltoken": tok,
-                    "interval": "FIVE_MINUTE",
-                    "fromdate": start_5m.strftime("%Y-%m-%d %H:%M"),
-                    "todate": now.strftime("%Y-%m-%d %H:%M"),
-                })
-                time.sleep(0.6)
-                p15 = a.getCandleData({
-                    "exchange": exch,
-                    "symboltoken": tok,
-                    "interval": "FIFTEEN_MINUTE",
-                    "fromdate": start_15m.strftime("%Y-%m-%d %H:%M"),
-                    "todate": now.strftime("%Y-%m-%d %H:%M"),
-                })
-                time.sleep(0.6)
+                    # Scalper LTF/CTF proxy via 5m candles
+                    res_5m = a.getCandleData({
+                        "exchange": seg, "symboltoken": tok, "interval": "FIVE_MINUTE",
+                        "fromdate": (now_ist - dt.timedelta(days=4)).strftime("%Y-%m-%d 09:15"),
+                        "todate": now_ist.strftime("%Y-%m-%d %H:%M"),
+                    })
+                    time.sleep(0.35)
+                    c_5m = res_5m.get("data") or []
 
-            if not p5.get("status"):
-                item.update(signal="UNAVAILABLE", status="5m candle fetch rejected")
-            else:
-                res = evaluate_ttk_sell_sniper(
-                    p5.get("data") or [],
-                    (p15.get("data") or []) if p15.get("status") else [],
-                    now,
-                    atr_mult=atr_mult,
-                    st_factor=st_factor,
-                    rsi_max=rsi_max,
-                    use_ema_slope=use_ema_slope,
-                    use_red_candle=use_red_candle,
-                )
-                item.update(res)
-                if res.get("signal") == "SELL":
-                    alert_key = f"TTK_SELL_{sym}_{res.get('candle_end_ist')}"
-                    if alert_key not in _sent_alerts:
-                        _sent_alerts.add(alert_key)
-                        msg = (
-                            f"🔴 *TTK 5m SELL-ONLY SNIPER: {sym} ({exch})*\n"
-                            f"🕒 Candle End: `{res.get('candle_end_ist')}`\n"
-                            f"💰 Entry: `₹{res.get('entry')}` | 200 EMA: `₹{res.get('ema200')}`\n"
-                            f"🛑 Stop-Loss: `₹{res.get('sl')}` (`{res.get('risk_pts')}` pts)\n"
-                            f"🛡️ 1:1 Breakeven: `₹{res.get('be_1_1')}` (Move SL to Cost)\n"
-                            f"🎯 Target (1:2): `₹{res.get('target_2r')}`\n"
-                            f"📊 RSI(14): `{res.get('rsi14')}` | 15m ST: `{res.get('htf_st_dir')}`"
-                        )
-                        send_telegram_raw(msg, broadcast_subscribers=True)
-                        log_bot(f"🔴 TTK SELL Sniper Alert: {sym} @ ₹{res.get('entry')} (SL: ₹{res.get('sl')})")
-        except Exception as e:
-            reset_session()
-            item.update(signal="UNAVAILABLE", status=str(e)[:100])
-        results.append(item)
+                    intraday_eval = _evaluate_mtf_mode_from_candles(
+                        c_15m, now_ist, 15, "INTRADAY", "4H/D", "1H/15M", "1M/3M/5M"
+                    )
+                    scalper_eval = _evaluate_mtf_mode_from_candles(
+                        c_5m, now_ist, 5, "SCALPER", "1H", "15M", "1M/3M/5M"
+                    )
 
-    return {"as_of_ist": now.strftime("%Y-%m-%d %H:%M:%S IST"), "results": results}
+                    results.append({
+                        "symbol": sym,
+                        "exchange": seg,
+                        "intraday": intraday_eval,
+                        "scalper": scalper_eval,
+                    })
+                except Exception:
+                    continue
+    except Exception:
+        reset_session()
+
+    results.sort(
+        key=lambda x: max(
+            (x.get("intraday") or {}).get("score", 0),
+            (x.get("scalper") or {}).get("score", 0),
+        ),
+        reverse=True,
+    )
+    return {
+        "as_of_ist": now_ist.strftime("%H:%M:%S IST"),
+        "framework": "Analysis -> Confirmation -> Entry (No Random Timeframes)",
+        "results": results,
+    }
 
 
 @app.get("/")
