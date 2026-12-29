@@ -6,76 +6,7 @@
 <meta name="theme-color" content="#0b0e14">
 <meta name="mobile-web-app-capable" content="yes">
 <title>AlphaOption Pro | Scanner & Auto-Trading Bot</title>
-<script type="text/javascript" src="https://s3.tradingview.com/tv.js">
-async function loadTtkSellSniper(isSilent = false) {
-  if (isRefreshingTab) return;
-  const syms = ($('ttk_syms')?.value || '').trim();
-  if (!syms) return;
-  const rsiMax = $('ttk_rsi_max')?.value || '50';
-  const atrMult = $('ttk_atr_mult')?.value || '2.0';
-  const stFactor = $('ttk_st_factor')?.value || '3.0';
-
-  isRefreshingTab = true;
-  const btn = $('btn_ttk_sell');
-  const tbody = $('ttk_body');
-  if (btn) { btn.disabled = true; btn.textContent = isSilent ? '⏳ Updating...' : '⏳ Scanning...'; }
-  if (!isSilent && tbody) {
-    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">5m CCI+ATR, 200 EMA, RSI और 15m SuperTrend जाँचा जा रहा है...</td></tr>';
-  }
-
-  try {
-    const url = `/api/ttk-sell-sniper?symbols=${encodeURIComponent(syms)}&rsi_max=${rsiMax}&atr_mult=${atrMult}&st_factor=${stFactor}`;
-    const r = await fetch(url, { headers: { 'x-key': key } });
-    if (r.status === 401) {
-      isRefreshingTab = false;
-      openSubscriptionModal();
-      return;
-    }
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.detail || 'Failed to scan TTK SELL Sniper');
-
-    if ($('ttk_as_of') && d.as_of_ist) $('ttk_as_of').textContent = `Updated: ${d.as_of_ist}`;
-
-    let rowsHtml = '';
-    for (const s of (d.results || [])) {
-      let sigBadge = '<span class="tag tag-warn">🟡 WAIT</span>';
-      if (s.signal === 'SELL') sigBadge = '<span class="tag tag-hot">🔴 SELL</span>';
-      else if (s.signal === 'UNAVAILABLE') sigBadge = '<span class="tag tag-blue">N/A</span>';
-
-      const exchTag = s.exchange === 'BSE' ? '<span style="font-size:10px;color:var(--warn);margin-left:4px;">[BSE]</span>' : '';
-      const entryTxt = s.entry != null ? `₹${Number(s.entry).toFixed(2)}` : '-';
-      const emaTxt = s.ema200 != null ? `₹${Number(s.ema200).toFixed(2)}` : '-';
-      const slTxt = s.sl != null ? `₹${Number(s.sl).toFixed(2)} <span style="font-size:10px;color:var(--mute);">(${s.risk_pts} pts)</span>` : '-';
-      const beTxt = s.be_1_1 != null ? `₹${Number(s.be_1_1).toFixed(2)}` : '-';
-      const tgtTxt = s.target_2r != null ? `₹${Number(s.target_2r).toFixed(2)}` : '-';
-      const stColor = s.htf_st_dir === 'BEARISH' ? 'var(--danger)' : (s.htf_st_dir === 'BULLISH' ? 'var(--ok)' : 'var(--mute)');
-      const rsiTxt = s.rsi14 != null ? `${Number(s.rsi14).toFixed(1)}` : '-';
-
-      rowsHtml += `
-        <tr>
-          <td style="font-weight:800;color:var(--ink);">${esc(s.symbol)}${exchTag}</td>
-          <td>${sigBadge}</td>
-          <td>${entryTxt} <span style="color:var(--mute);font-size:11px;">/ ${emaTxt}</span></td>
-          <td style="color:var(--danger);font-weight:700;">${slTxt}</td>
-          <td style="color:var(--warn);font-weight:700;">${beTxt}</td>
-          <td style="color:var(--ok);font-weight:700;">${tgtTxt}</td>
-          <td>${rsiTxt} <span style="font-size:10.5px;color:${stColor};font-weight:700;">| ${esc(s.htf_st_dir || '-')}</span></td>
-          <td style="font-family:var(--font-sans);font-size:11.5px;color:var(--mute);white-space:normal;min-width:160px;">${esc(s.status || '')}</td>
-          <td><button class="btn btn-outline" style="padding:4px 10px;font-size:11px;" onclick="openChartInBox('ttk_chart_box', 'ttk_tv_inner', '${esc(s.symbol)}', '5')">📊 5m</button></td>
-        </tr>`;
-    }
-    tbody.innerHTML = rowsHtml || '<tr><td colspan="9" style="text-align:center;padding:20px;">No results returned.</td></tr>';
-  } catch (e) {
-    if (!isSilent && tbody) {
-      tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
-    }
-  } finally {
-    isRefreshingTab = false;
-    if (btn) { btn.disabled = false; btn.textContent = '🔴 Scan SELL Sniper'; }
-  }
-}
-
-</script>
+<script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
 <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -1345,8 +1276,8 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
 
       <!-- Hidden legacy tab buttons kept for compatibility with existing JS references -->
       <div style="display:none;">
-        <button id="tab_scan"></button><button id="tab_orderflow"></button><button id="tab_spike"></button><button id="tab_top20"></button>
-        <button id="tab_signals"></button><button id="tab_custom"></button><button id="tab_inst_orb"></button><button id="tab_ttk_sell"></button>
+        <button id="tab_scan"></button><button id="tab_orderflow"></button><button id="tab_spike"></button><button id="tab_mtf_seq"></button><button id="tab_top20"></button>
+        <button id="tab_signals"></button><button id="tab_custom"></button><button id="tab_inst_orb"></button>
         <button id="tab_vcp_flow"></button><button id="tab_pro"></button><button id="tab_mr"></button><button id="tab_tradelog"></button>
         <button id="tab_bt"></button><button id="tab_mc"></button><button id="tab_admin"></button>
       </div>
@@ -1502,6 +1433,63 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     </div>
   </div>
 
+  <!-- TAB 2.6: VIDEO MTF STRUCTURE + LIQUIDITY + FVG/OB RADAR (SCALPER & INTRADAY) -->
+  <div id="view_mtf_seq" style="display:none;">
+    <div class="toolbar" style="justify-content:space-between;align-items:center;">
+      <div>
+        <h3 style="font-size:15px;font-weight:800;">🧭 MTF Structure &amp; Liquidity Radar (Scalper &amp; Intraday)</h3>
+        <p style="font-size:12px;color:var(--mute);">
+          <b>Intraday:</b> 4H/Daily Structure &amp; Liquidity → 1H/15m FVG/OB → 1m/3m/5m Entry &nbsp;|&nbsp;
+          <b>Scalper:</b> 1H Structure &amp; Liquidity → 15m Sweep/FVG → 1m/3m/5m Entry
+        </p>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;flex:1 1 320px;justify-content:flex-end;">
+        <input type="text" id="mtf_syms" value="RELIANCE,SBIN,INFY,HDFCBANK,TCS,ICICIBANK,LT,AXISBANK" style="max-width:320px;">
+        <button class="btn btn-success" id="btn_mtf" onclick="loadMtfStructureScanner()">🧭 Scan Scalper &amp; Intraday</button>
+      </div>
+    </div>
+
+    <details class="tab-guide-box" open>
+      <summary>
+        <span>📘 MTF Structure & Liquidity Radar — मतलब, काम करने का तरीका, कब व कैसे यूज़ करें और मार्केट अनुमान</span>
+        <span class="tag tag-blue">GUIDE</span>
+      </summary>
+      <div class="tab-guide-grid">
+        <div class="tab-guide-item">
+          <b>1. इसका क्या मतलब है? (Meaning)</b>
+          <span>रैंडम टाइमफ़्रेम के बजाय तय सीक्वेंस (Analysis → Confirmation → Entry) में Scalper और Intraday स्टॉक्स छांटने वाला इंडिकेटर।</span>
+        </div>
+        <div class="tab-guide-item">
+          <b>2. यह कैसे काम करता है? (How It Works)</b>
+          <span>यह स्ट्रक्चर बायस, लिक्विडिटी स्वीप (Swing High/Low) और FVG/OB रिएक्शन का स्कोर (0–100) बनाकर BUY/SELL/WAIT व SL/Target निकालता है।</span>
+        </div>
+        <div class="tab-guide-item">
+          <b>3. कब यूज़ करना है? (When to Use)</b>
+          <span>जब आप स्पष्ट HTF बायस के साथ लोअर टाइमफ़्रेम (1m/3m/5m) पर कन्फ़र्मेशन के बाद स्कैल्प या इंट्राडे ट्रेड लेना चाहते हों।</span>
+        </div>
+        <div class="tab-guide-item">
+          <b>4. कैसे यूज़ करें व मार्केट अनुमान (How to Use &amp; Market Expectation)</b>
+          <span><b>कैसे यूज़ करें:</b> 'Scan Scalper & Intraday' दबाएं; दोनों कॉलम्स में Sweep और POI (FVG/OB) का मिलान देखें।<br><b>मार्केट अनुमान:</b> लिक्विडिटी स्वीप के बाद POI से रिएक्शन मिलने पर रिवर्सल या कंटिन्यूएशन की संभावना बेहतर मानी जाती है, पर SL अनिवार्य है।</span>
+        </div>
+      </div>
+    </details>
+
+    <div class="trend-table-wrap">
+      <table class="trend-table">
+        <thead>
+          <tr>
+            <th>Symbol</th>
+            <th>Intraday (4H/D → 1H/15m → LTF)</th>
+            <th>Scalper (1H → 15m → LTF)</th>
+          </tr>
+        </thead>
+        <tbody id="mtf_body">
+          <tr><td colspan="3" style="text-align:center;color:var(--mute);padding:20px;">"Scan Scalper &amp; Intraday" दबाएं...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
   <!-- TAB 3: NIFTY TOP 20 TREND TRACKER -->
   <div id="view_top20" style="display:none;">
     <div class="toolbar" style="justify-content:space-between;align-items:center;">
@@ -1548,6 +1536,8 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     <div id="top20_breadth" class="breadth-bar"></div>
 
     <!-- Top 10 (<= ₹1.5L) & Top 5 (<= ₹1.0L) High-ROI Strangle Summary Baskets -->
+    <div id="strangle_cards_showcase" class="cards-grid" style="margin-bottom:16px;"></div>
+
     <div id="budget_baskets_wrap" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(360px, 1fr));gap:14px;margin-bottom:16px;"></div>
 
     <!-- ±10% Strangle Filter & Sort Controls -->
@@ -1807,86 +1797,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     <div id="cust_chart_box" class="tv-frame-wrap" style="margin-top:16px;"></div>
   </div>
 
-    <!-- TAB: TTK 5-MIN SELL-ONLY SNIPER (CCI + ATR + 200 EMA + 15m SUPERTREND + RSI) -->
-  <div id="view_ttk_sell" style="display:none;">
-    <div class="toolbar">
-      <div class="input-group">
-        <input type="text" id="ttk_syms" value="SENSEX,NIFTY,BANKNIFTY,RELIANCE,SBIN,INFY,HDFCBANK" placeholder="Index & F&O symbols (e.g. SENSEX,NIFTY,RELIANCE)...">
-      </div>
-      <div style="width:130px;">
-        <select id="ttk_rsi_max">
-          <option value="40">RSI &lt; 40 (Strict)</option>
-          <option value="45">RSI &lt; 45 (Balanced)</option>
-          <option value="50" selected>RSI &lt; 50 (Active)</option>
-          <option value="55">RSI &lt; 55 (Wide)</option>
-        </select>
-      </div>
-      <div style="width:130px;">
-        <select id="ttk_atr_mult">
-          <option value="1.8">ATR x 1.8</option>
-          <option value="2.0" selected>ATR x 2.0</option>
-          <option value="2.2">ATR x 2.2</option>
-        </select>
-      </div>
-      <div style="width:140px;">
-        <select id="ttk_st_factor">
-          <option value="2.0">15m ST (10, 2.0)</option>
-          <option value="3.0" selected>15m ST (10, 3.0)</option>
-        </select>
-      </div>
-      <button class="btn btn-danger" id="btn_ttk_sell" onclick="loadTtkSellSniper(false)">🔴 Scan SELL Sniper</button>
-    </div>
-
-    <details class="tab-guide-box" open>
-      <summary>
-        <span>📘 TTK 5-Min SELL-ONLY Sniper — CCI + ATR + 200 EMA + 15m SuperTrend + RSI</span>
-        <span class="tag tag-hot">SELL ONLY</span>
-      </summary>
-      <div class="tab-guide-grid">
-        <div class="tab-guide-item">
-          <b>1. SELL कब ट्रिगर होता है?</b>
-          <span>5-मिनट पर CCI+ATR ट्रेंड लाइन Bullish से Bearish में पलटे + Close &lt; 200 EMA + 15m SuperTrend Bearish + RSI &lt; Max + Red Candle Close.</span>
-        </div>
-        <div class="tab-guide-item">
-          <b>2. 1:1 Breakeven &amp; 1:2 Target</b>
-          <span>लेबल पर Entry, SL Points, 1:1 Breakeven (SL को Cost पर लाएं), और 1:2 Target अपने-आप दिखता है। Telegram पर भी तुरंत अलर्ट जाता है।</span>
-        </div>
-      </div>
-    </details>
-
-    <div style="font-size:12px;color:var(--mute);margin-bottom:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
-      <span>SENSEX / NIFTY / BANKNIFTY / F&amp;O Spot Charts <b style="color:var(--ok);margin-left:6px;">🟢 Auto-Refresh: ON (60s)</b></span>
-      <span id="ttk_as_of" style="font-family:var(--font-mono);color:var(--accent);"></span>
-    </div>
-
-    <div class="trend-table-wrap">
-      <table class="trend-table">
-        <thead>
-          <tr>
-            <th>Symbol</th>
-            <th>Signal</th>
-            <th>Entry / 200 EMA</th>
-            <th>Stop-Loss (Risk)</th>
-            <th>1:1 BE (Cost)</th>
-            <th>Target (1:2)</th>
-            <th>RSI / 15m ST</th>
-            <th>Status</th>
-            <th>Action</th>
-          </tr>
-        </thead>
-        <tbody id="ttk_body">
-          <tr>
-            <td colspan="9" style="text-align:center;color:var(--mute);padding:24px;font-family:var(--font-sans);">
-              "Scan SELL Sniper" पर क्लिक करें...
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <div id="ttk_chart_box" class="tv-frame-wrap" style="margin-top:16px;"></div>
-  </div>
-
-<!-- TAB 5.5: INSTITUTIONAL ORB & MONEY FLOW SCANNER (LIVE ANGEL ONE SMARTAPI + LIGHTWEIGHT CHARTS) -->
+  <!-- TAB 5.5: INSTITUTIONAL ORB & MONEY FLOW SCANNER (LIVE ANGEL ONE SMARTAPI + LIGHTWEIGHT CHARTS) -->
   <div id="view_inst_orb" style="display:none;">
     <div class="toolbar" style="justify-content:space-between;align-items:center;">
       <div>
@@ -2665,10 +2576,10 @@ const CATEGORY_TOOLS = {
     { tab: 'top20',   label: 'Nifty 50 Strangle & Buy' }
   ],
   intraday: [
+    { tab: 'mtf_seq',   label: '🧭 MTF Seq (Scalper & Intraday)' },
     { tab: 'inst_orb',  label: '5m ORB & Money Flow' },
     { tab: 'spike',     label: '🔥 Opening Spike Radar' },
     { tab: 'signals',   label: 'Intraday (VWAP + ADX)' },
-    { tab: 'ttk_sell',  label: '🔴 TTK 5m SELL-ONLY Sniper' },
     { tab: 'custom',    label: '15m RSI + EMA25 + O=L/H' },
     { tab: 'orderflow', label: 'Live Market Depth Flow' }
   ],
@@ -2727,11 +2638,11 @@ function switchTab(t) {
   $('tab_scan').classList.toggle('active', t === 'scanner');
   $('tab_orderflow').classList.toggle('active', t === 'orderflow');
   $('tab_spike').classList.toggle('active', t === 'spike');
+  $('tab_mtf_seq').classList.toggle('active', t === 'mtf_seq');
   $('tab_top20').classList.toggle('active', t === 'top20');
   $('tab_signals').classList.toggle('active', t === 'signals');
   $('tab_custom').classList.toggle('active', t === 'custom');
   $('tab_inst_orb').classList.toggle('active', t === 'inst_orb');
-  if ($('tab_ttk_sell')) $('tab_ttk_sell').classList.toggle('active', t === 'ttk_sell');
   $('tab_vcp_flow').classList.toggle('active', t === 'vcp_flow');
   $('tab_pro').classList.toggle('active', t === 'pro');
   $('tab_mr').classList.toggle('active', t === 'meanrev');
@@ -2743,11 +2654,11 @@ function switchTab(t) {
   $('view_scanner').style.display = t === 'scanner' ? 'block' : 'none';
   $('view_orderflow').style.display = t === 'orderflow' ? 'block' : 'none';
   $('view_spike').style.display = t === 'spike' ? 'block' : 'none';
+  $('view_mtf_seq').style.display = t === 'mtf_seq' ? 'block' : 'none';
   $('view_top20').style.display = t === 'top20' ? 'block' : 'none';
   $('view_signals').style.display = t === 'signals' ? 'block' : 'none';
   $('view_custom').style.display = t === 'custom' ? 'block' : 'none';
   $('view_inst_orb').style.display = t === 'inst_orb' ? 'block' : 'none';
-  if ($('view_ttk_sell')) $('view_ttk_sell').style.display = t === 'ttk_sell' ? 'block' : 'none';
   $('view_vcp_flow').style.display = t === 'vcp_flow' ? 'block' : 'none';
   $('view_pro').style.display = t === 'pro' ? 'block' : 'none';
   $('view_meanrev').style.display = t === 'meanrev' ? 'block' : 'none';
@@ -2762,8 +2673,8 @@ function switchTab(t) {
   if (t === 'signals') loadStockSignals(false);
   if (t === 'custom') loadCustomStrategy(false);
   if (t === 'inst_orb') loadInstOrbScanner();
-  if (t === 'ttk_sell') loadTtkSellSniper(false);
   if (t === 'spike') loadOpeningSpike();
+  if (t === 'mtf_seq') loadMtfStructureScanner();
   if (t === 'vcp_flow') loadVcpAndOrderFlowHub();
   if (t === 'pro') loadProStrategies(false);
   if (t === 'meanrev') loadMeanReversion(false);
@@ -2781,8 +2692,8 @@ function switchTab(t) {
 
   if (window.innerWidth <= 768) {
     const viewMap = {
-      scanner: 'view_scanner', orderflow: 'view_orderflow', spike: 'view_spike', top20: 'view_top20',
-      signals: 'view_signals', custom: 'view_custom', inst_orb: 'view_inst_orb', ttk_sell: 'view_ttk_sell',
+      scanner: 'view_scanner', orderflow: 'view_orderflow', spike: 'view_spike', mtf_seq: 'view_mtf_seq', top20: 'view_top20',
+      signals: 'view_signals', custom: 'view_custom', inst_orb: 'view_inst_orb',
       vcp_flow: 'view_vcp_flow', pro: 'view_pro', meanrev: 'view_meanrev', tradelog: 'view_tradelog',
       backtest: 'view_backtest', montecarlo: 'view_montecarlo', admin: 'view_admin'
     };
@@ -2806,7 +2717,6 @@ setInterval(() => {
   if (activeTab === 'top20') loadNiftyTop20(true);
   else if (activeTab === 'signals') loadStockSignals(true);
   else if (activeTab === 'custom') loadCustomStrategy(true);
-  else if (activeTab === 'ttk_sell') loadTtkSellSniper(true);
 }, 60000);
 
 function getRiskRatingBadge(riskRating, verdictText = "") {
@@ -3103,7 +3013,10 @@ function renderTop20Filtered() {
             <span style="color:#7997fc;">${st.ce_strike} CE</span> (₹${st.ce_ltp})
           </div>
           <div style="font-size:10.5px;color:var(--mute);font-family:var(--font-sans);">
-            Exp: ${esc(st.expiry)} | Lot: ${st.lot_size} | Max Profit: ₹${profFmt}
+            Exp: ${esc(st.expiry)} | Lot: ${st.lot_size} | Max Profit: ₹${profFmt}${st.margin_is_estimated ? ' (Est. Margin)' : ''}
+          </div>
+          <div style="font-size:10px;color:#38bdf8;font-family:var(--font-mono);margin-top:2px;">
+            BE: ₹${st.lower_be ?? '-'} — ₹${st.upper_be ?? '-'}
           </div>
         </div>`;
     }
@@ -3122,6 +3035,7 @@ function renderTop20Filtered() {
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             ${dirBadge}
             <span style="font-size:11px;font-weight:800;color:${convColor};">${esc(b.conviction)}</span>
+            <span style="font-size:10.5px;color:#38bdf8;font-family:var(--font-mono);background:rgba(56,189,248,0.12);padding:1px 6px;border-radius:4px;">🕒 ${esc(b.signal_time || b.updated_ist || '-')}</span>
           </div>
           <div style="font-size:11.5px;color:var(--ink);margin-top:2px;">
             Entry: <b>₹${b.ltp}</b> | SL: <span style="color:var(--danger);">₹${b.sl_price}</span> | T1: <span style="color:var(--ok);font-weight:700;">₹${b.target_1}</span>
@@ -3149,6 +3063,58 @@ function renderTop20Filtered() {
   }
 
   tbody.innerHTML = rowsHtml || '<tr><td colspan="9" style="text-align:center;padding:20px;font-family:var(--font-sans);">इस Max Capital फ़िल्टर में कोई स्टॉक नहीं मिला।</td></tr>';
+
+  const cardsWrap = $('strangle_cards_showcase');
+  if (cardsWrap) {
+    const cardItems = list.filter(s => s.strangle).slice(0, 6);
+    cardsWrap.innerHTML = cardItems.map(s => {
+      const st = s.strangle;
+      const move10 = st.ten_pct_move ?? (s.ltp * 0.10).toFixed(2);
+      const capFmt = Number(st.capital_required || 0).toLocaleString('en-IN');
+      const profFmt = Number(st.max_profit || 0).toLocaleString('en-IN');
+      const totCred = st.total_credit_per_share ?? (Number(st.pe_ltp || 0) + Number(st.ce_ltp || 0)).toFixed(2);
+      return `
+        <div class="opp-card" style="border-color:rgba(14,203,129,0.45);background:linear-gradient(135deg, rgba(18,24,36,0.98), rgba(14,203,129,0.06));">
+          <div class="opp-top">
+            <div class="opp-title">${esc(s.symbol)} <span style="font-size:11.5px;color:var(--mute);font-weight:500;">Spot: ₹${Number(s.ltp).toFixed(2)}</span></div>
+            <span class="tag tag-safe">±10% STRANGLE (${esc(st.expiry)})</span>
+          </div>
+          <div style="font-size:11px;color:#38bdf8;font-family:var(--font-mono);margin-top:-4px;">
+            10% Range: ±₹${Number(move10).toLocaleString('en-IN')} | Lot Size: ${st.lot_size}
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-family:var(--font-mono);font-size:12px;">
+            <div style="background:var(--card);border:1px solid rgba(246,70,93,0.35);border-radius:8px;padding:8px;">
+              <div style="font-size:10px;color:var(--danger);font-weight:700;">SELL -10% PUT (PE)</div>
+              <div style="font-size:14px;font-weight:800;color:var(--ink);">${st.pe_strike} PE</div>
+              <div style="font-size:11px;color:var(--mute);">Prem: <b style="color:var(--ok);">₹${st.pe_ltp}</b></div>
+            </div>
+            <div style="background:var(--card);border:1px solid rgba(56,97,251,0.45);border-radius:8px;padding:8px;">
+              <div style="font-size:10px;color:#7997fc;font-weight:700;">SELL +10% CALL (CE)</div>
+              <div style="font-size:14px;font-weight:800;color:var(--ink);">${st.ce_strike} CE</div>
+              <div style="font-size:11px;color:var(--mute);">Prem: <b style="color:var(--ok);">₹${st.ce_ltp}</b></div>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;background:rgba(0,0,0,0.22);border-radius:8px;padding:8px;text-align:center;font-family:var(--font-mono);">
+            <div>
+              <div style="font-size:9.5px;color:var(--mute);">CAPITAL${st.margin_is_estimated ? ' (EST)' : ''}</div>
+              <div style="font-size:12.5px;font-weight:800;color:var(--warn);">₹${capFmt}</div>
+            </div>
+            <div>
+              <div style="font-size:9.5px;color:var(--mute);">MAX PROFIT</div>
+              <div style="font-size:12.5px;font-weight:800;color:var(--ok);">₹${profFmt}</div>
+            </div>
+            <div>
+              <div style="font-size:9.5px;color:var(--mute);">ROI %</div>
+              <div style="font-size:12.5px;font-weight:800;color:var(--ok);">+${st.roi_pct}%</div>
+            </div>
+          </div>
+          <div style="font-size:11px;color:var(--mute);font-family:var(--font-mono);display:flex;justify-content:space-between;">
+            <span>Credit: ₹${totCred}/sh</span>
+            <span>BE: ₹${st.lower_be ?? '-'} — ₹${st.upper_be ?? '-'}</span>
+          </div>
+        </div>`;
+    }).join('');
+  }
 }
 
 async function loadNiftyTop20(isSilent = false) {
@@ -5108,7 +5074,10 @@ function render(d) {
         <div class="ic-card" style="border-color:rgba(56, 97, 251, 0.55);background:linear-gradient(135deg, rgba(56, 97, 251, 0.12), rgba(14, 203, 129, 0.08));">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
             <span style="font-weight:800;font-size:14px;font-family:var(--font-mono);color:${actionColor};">🚀 BUY ${esc(b.contract)} (${esc(b.expiry)})</span>
-            ${convTag}
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              ${convTag}
+              <span class="tag tag-blue" style="font-family:var(--font-mono);">🕒 ${esc(b.signal_time || b.updated_ist || '-')}</span>
+            </div>
           </div>
           <div style="font-size:12px;font-family:var(--font-mono);color:var(--ink);margin-bottom:6px;">
             <div>Entry: <b>₹${b.ltp}</b> &nbsp;|&nbsp; SL (-25%): <span style="color:var(--danger);">₹${b.sl_price}</span> &nbsp;|&nbsp; T1 (+40%): <span style="color:var(--ok);font-weight:700;">₹${b.target_1}</span></div>
@@ -5465,6 +5434,43 @@ async function loadOpeningSpike() {
     tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '🔍 Scan Spikes'; }
+  }
+}
+
+
+
+async function loadMtfStructureScanner() {
+  const syms = ($('mtf_syms')?.value || '').trim();
+  const tbody = $('mtf_body');
+  const btn = $('btn_mtf');
+  if (!syms || !tbody) return;
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Scanning MTF...'; }
+  try {
+    const r = await fetch('/api/mtf-structure-scanner?symbols=' + encodeURIComponent(syms), { headers: { 'x-key': key } });
+    if (r.status === 401) { openSubscriptionModal(); return; }
+    const d = await r.json();
+    const fmtLeg = (leg) => {
+      if (!leg) return '-';
+      const s = leg.signal || 'WAIT';
+      const cls = s === 'BUY' ? 'tag-safe' : (s === 'SELL' ? 'tag-hot' : 'tag-warn');
+      return `
+        <div><span class="tag ${cls}">${esc(s)}</span> <b>Score ${leg.score ?? 0}/100</b></div>
+        <div style="font-size:11px;color:var(--mute);margin-top:3px;">Bias: <b>${esc(leg.htf_bias || '-')}</b> | Sweep: ${esc(leg.sweep || 'NONE')} | POI: ${esc(leg.poi_reaction || 'NONE')}</div>
+        <div style="font-size:11px;font-family:var(--font-mono);color:var(--ink);">CMP ₹${leg.cmp ?? '-'} | SL ₹${leg.sl ?? '-'} | Tgt ₹${leg.target ?? '-'}</div>
+      `;
+    };
+    const rows = (d.results || []).map(x => `
+      <tr>
+        <td style="font-weight:800;color:var(--ink);">${esc(x.symbol)}</td>
+        <td style="white-space:normal;">${fmtLeg(x.intraday)}</td>
+        <td style="white-space:normal;">${fmtLeg(x.scalper)}</td>
+      </tr>
+    `).join('');
+    tbody.innerHTML = rows || '<tr><td colspan="3" style="text-align:center;padding:20px;">No MTF setups found.</td></tr>';
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="3" style="text-align:center;color:var(--danger);padding:20px;">Error: ${esc(e.message)}</td></tr>`;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '🧭 Scan Scalper & Intraday'; }
   }
 }
 
