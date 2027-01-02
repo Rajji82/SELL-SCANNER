@@ -2816,7 +2816,97 @@ threading.Thread(target=_bot_monitor_loop, daemon=True).start()
 app = FastAPI()
 
 
+from fastapi import APIRouter
+import math
 
+router = APIRouter()
+
+def calculate_delta_setup(spot_price, option_chain_weekly, option_chain_monthly, india_vix, symbol, is_stock=False):
+    """
+    option_chain format: [{"strike": 25000, "ce_ltp": 150, "pe_ltp": 148, "ce_delta": 0.50, "pe_delta": -0.50}, ...]
+    """
+    # 1. VIX Risk Filter (Based on Strategy Rules)
+    if india_vix >= 21.0:
+        vix_status = "HIGH RISK (VIX > 21: Crash Risk)"
+        vix_color = "red"
+    elif india_vix <= 16.0:
+        vix_status = "FAVORABLE (Low VIX)"
+        vix_color = "green"
+    else:
+        vix_status = "MODERATE (Watch VIX)"
+        vix_color = "yellow"
+
+    # 2. Short Leg Selection: Closest to 0.50 Delta (Weekly for Index / Current Month for Stocks)
+    short_ce = min(option_chain_weekly, key=lambda x: abs(abs(x.get("ce_delta", 0)) - 0.50))
+    short_pe = min(option_chain_weekly, key=lambda x: abs(abs(x.get("pe_delta", 0)) - 0.50))
+
+    # 3. Long Leg Selection (Next Month Expiry): ATM where CE & PE premiums are almost equal
+    long_atm = min(option_chain_monthly, key=lambda x: abs(x.get("ce_ltp", 0) - x.get("pe_ltp", 0)))
+
+    # 4. Adjustment Triggers Calculation
+    short_ce_adj_strike = min(option_chain_weekly, key=lambda x: abs(abs(x.get("ce_delta", 0)) - 0.30))["strike"]
+    short_pe_adj_strike = min(option_chain_weekly, key=lambda x: abs(abs(x.get("pe_delta", 0)) - 0.30))["strike"]
+
+    net_credit_pts = (short_ce["ce_ltp"] + short_pe["pe_ltp"])
+    net_debit_hedge_pts = 2 * (long_atm["ce_ltp"] + long_atm["pe_ltp"])
+
+    return {
+        "symbol": symbol,
+        "type": "STOCK (Monthly/Next Monthly)" if is_stock else "INDEX (Weekly/Next Monthly)",
+        "spot": spot_price,
+        "vix": india_vix,
+        "vix_status": vix_status,
+        "vix_color": vix_color,
+        "short_legs": {
+            "action": "SELL 1 LOT EACH",
+            "ce_strike": short_ce["strike"],
+            "ce_ltp": short_ce["ce_ltp"],
+            "ce_delta": round(abs(short_ce["ce_delta"]), 2),
+            "pe_strike": short_pe["strike"],
+            "pe_ltp": short_pe["pe_ltp"],
+            "pe_delta": round(abs(short_pe["pe_delta"]), 2),
+            "total_credit_pts": round(net_credit_pts, 2)
+        },
+        "long_legs": {
+            "action": "BUY 2 LOTS EACH (Next Month)",
+            "strike": long_atm["strike"],
+            "ce_ltp": long_atm["ce_ltp"],
+            "pe_ltp": long_atm["pe_ltp"],
+            "ce_combined_delta": round(abs(long_atm["ce_delta"]) * 2, 2),
+            "pe_combined_delta": round(abs(long_atm["pe_delta"]) * 2, 2),
+            "total_debit_pts": round(net_debit_hedge_pts, 2)
+        },
+        "adjustments": {
+            "short_exit_delta": "< 0.15 -> Shift to 0.30 Delta",
+            "next_short_ce_shift": short_ce_adj_strike,
+            "next_short_pe_shift": short_pe_adj_strike,
+            "long_exit_trigger": "Combined Delta >= 1.70 -> Re-enter at ~1.00 Delta"
+        }
+    }
+
+@router.get("/api/delta-calendar-setup")
+def get_delta_calendar_setup(symbol: str = "NIFTY"):
+    # नोट: यहाँ आप अपने मौजूदा Angel One option_chain फंक्शन का डेटा पास कर सकते हैं
+    # अभी टेस्टिंग के लिए यह डमी स्ट्रक्चर लौटा रहा है
+    is_stock = symbol not in ["NIFTY", "BANKNIFTY", "SENSEX"]
+    return {
+        "status": "success",
+        "message": f"{symbol} के लिए Delta Calendar Trade तैयार है।",
+        "setup": calculate_delta_setup(
+            spot_price=24500 if symbol == "NIFTY" else 52000,
+            option_chain_weekly=[
+                {"strike": 24500, "ce_ltp": 180, "pe_ltp": 175, "ce_delta": 0.50, "pe_delta": -0.50},
+                {"strike": 24800, "ce_ltp": 85, "pe_ltp": 350, "ce_delta": 0.30, "pe_delta": -0.70},
+                {"strike": 24200, "ce_ltp": 360, "pe_ltp": 82, "ce_delta": 0.70, "pe_delta": -0.30}
+            ],
+            option_chain_monthly=[
+                {"strike": 24500, "ce_ltp": 520, "pe_ltp": 515, "ce_delta": 0.51, "pe_delta": -0.49}
+            ],
+            india_vix=14.8,
+            symbol=symbol,
+            is_stock=is_stock
+        )
+    }
 # ============================================================================
 # INSTITUTIONAL ORB & MONEY FLOW SCANNER (LIVE ANGEL ONE SMARTAPI + FALLBACK)
 # ============================================================================
