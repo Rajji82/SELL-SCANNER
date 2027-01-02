@@ -4,139 +4,68 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#0b0e14">
-<meta name="mobile-web-app-capable" content="yes">
-<title>AlphaOption Pro | Scanner & Auto-Trading Bot</title>
-<script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
-<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<title>AlphaOption Pro | Delta Calendar & Monitor</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 :root {
-  --bg: #0b0e14;
-  --panel: #121824;
-  --card: #182030;
-  --border: #232d42;
-  --border-light: #2d3b55;
-  --ink: #f0f4fc;
-  --mute: #8e9bb5;
-  --accent: #3861fb;
-  --accent-glow: rgba(56, 97, 251, 0.25);
-  --ok: #0ecb81;
-  --ok-bg: rgba(14, 203, 129, 0.12);
-  --danger: #f6465d;
-  --danger-bg: rgba(246, 70, 93, 0.12);
-  --warn: #f5a623;
-  --warn-bg: rgba(245, 166, 35, 0.12);
+  --bg: #0b0e14; --panel: #121824; --card: #182030;
+  --border: #232d42; --border-light: #2d3b55;
+  --ink: #f0f4fc; --mute: #8e9bb5; --accent: #3861fb;
+  --ok: #0ecb81; --ok-bg: rgba(14, 203, 129, 0.12);
+  --danger: #f6465d; --danger-bg: rgba(246, 70, 93, 0.12);
+  --warn: #f5a623; --warn-bg: rgba(245, 166, 35, 0.12);
   --font-mono: 'JetBrains Mono', monospace;
   --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
 }
-
-* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-body {
-  background: var(--bg); color: var(--ink); font-family: var(--font-sans);
-  font-size: 14px; line-height: 1.5; padding-bottom: 60px;
-}
-
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-sans); font-size: 14px; line-height: 1.5; padding-bottom: 50px; }
 header {
   background: var(--panel); border-bottom: 1px solid var(--border); padding: 12px 20px;
   position: sticky; top: 0; z-index: 100; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
 }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 16px; letter-spacing: -0.5px; }
-.brand-badge { background: linear-gradient(135deg, var(--accent), #7928ca); padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; color: #fff; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 16px; }
+.brand-badge { background: linear-gradient(135deg, var(--accent), #7928ca); padding: 3px 8px; border-radius: 6px; font-size: 11px; color: #fff; }
 .market-status { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--mute); font-family: var(--font-mono); flex-wrap: wrap; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
-
 .container { max-width: 1380px; margin: 0 auto; padding: 16px; }
-.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 20px; }
-.kpi-card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; position: relative; overflow: hidden; }
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 18px; }
+.kpi-card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; position: relative; }
 .kpi-card::before { content:''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--border-light); }
 .kpi-card.success::before { background: var(--ok); }
 .kpi-card.danger::before { background: var(--danger); }
 .kpi-card.accent::before { background: var(--accent); }
 .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--mute); font-weight: 600; margin-bottom: 4px; }
 .kpi-val { font-size: 19px; font-weight: 800; font-family: var(--font-mono); }
-
-.workspace-shell { display: flex; align-items: flex-start; gap: 20px; }
-.tab-sidebar-wrap {
-  width: 245px; flex-shrink: 0; position: sticky; top: 72px;
-  background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 12px;
-}
-.tab-sidebar-head {
-  display: flex; justify-content: space-between; align-items: center;
-  padding: 2px 4px 10px; margin-bottom: 8px; border-bottom: 1px solid var(--border);
-  font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: var(--mute);
-}
-.tab-bar { display: flex; flex-direction: column; gap: 6px; }
-.tab-btn {
-  width: 100%; background: var(--card); border: 1px solid transparent; border-radius: 9px;
-  color: var(--mute); font-family: var(--font-sans); padding: 10px 12px; font-size: 12.5px;
-  font-weight: 600; cursor: pointer; text-align: left; display: flex; align-items: center; justify-content: space-between;
-}
-.tab-btn.active {
-  color: var(--ink); background: linear-gradient(135deg, rgba(56, 97, 251, 0.22), rgba(56, 97, 251, 0.08));
-  border-color: var(--accent);
-}
-.tab-content-area { flex: 1 1 auto; min-width: 0; }
-
-.workspace-shell.horizontal-mode { flex-direction: column; }
-.workspace-shell.horizontal-mode .tab-sidebar-wrap { width: 100%; position: static; }
-.workspace-shell.horizontal-mode .tab-bar { flex-direction: row; overflow-x: auto; }
-.workspace-shell.horizontal-mode .tab-btn { width: auto; white-space: nowrap; }
-
-@media (max-width: 900px) {
-  .workspace-shell, .workspace-shell.horizontal-mode { flex-direction: column; }
-  .tab-sidebar-wrap, .workspace-shell.horizontal-mode .tab-sidebar-wrap { width: 100%; position: static; }
-}
-
 .toolbar {
   display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px;
-  background: var(--panel); padding: 12px; border-radius: 12px; border: 1px solid var(--border);
+  background: var(--panel); padding: 12px; border-radius: 12px; border: 1px solid var(--border); align-items: center; justify-content: space-between;
 }
 input, select {
-  width: 100%; background: var(--card); border: 1px solid var(--border); border-radius: 8px;
-  color: var(--ink); font-family: var(--font-sans); font-size: 13px; padding: 10px 12px; outline: none;
+  background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+  color: var(--ink); font-family: var(--font-sans); font-size: 13px; padding: 9px 12px; outline: none;
 }
-input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-glow); }
-.btn {
-  background: var(--accent); color: #fff; border: none; border-radius: 8px;
-  padding: 10px 14px; font-weight: 600; font-size: 13px; cursor: pointer;
-}
+.btn { background: var(--accent); color: #fff; border: none; border-radius: 8px; padding: 9px 13px; font-weight: 600; font-size: 12.5px; cursor: pointer; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn-success { background: var(--ok); color: #000; }
 .btn-outline { background: transparent; border: 1px solid var(--border-light); color: var(--ink); }
-
 .tag { font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 6px; text-transform: uppercase; display: inline-block; }
 .tag-hot { background: var(--danger-bg); color: var(--danger); border: 1px solid rgba(246,70,93,0.3); }
 .tag-safe { background: var(--ok-bg); color: var(--ok); border: 1px solid rgba(14,203,129,0.3); }
 .tag-warn { background: var(--warn-bg); color: var(--warn); border: 1px solid rgba(245,166,35,0.3); }
-.tag-blue { background: rgba(56, 97, 251, 0.15); color: #7997fc; border: 1px solid rgba(56,97,251,0.3); }
-
-.tab-guide-box { background: linear-gradient(135deg, rgba(56, 97, 251, 0.08), rgba(14, 203, 129, 0.05)); border: 1px solid var(--border-light); border-left: 4px solid var(--accent); border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; font-size: 12.5px; line-height: 1.6; }
-.tab-guide-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 12px; }
-.tab-guide-item { background: var(--card); border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; }
-.tab-guide-item b { display: block; font-size: 12px; color: #7997fc; margin-bottom: 4px; }
-.tab-guide-item span { font-size: 11.8px; color: var(--mute); display: block; }
-
 .dc-grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 14px; margin-bottom: 16px; }
-.dc-card { background: var(--panel); border: 1px solid var(--border-light); border-radius: 12px; padding: 15px; }
-.dc-kv {
-  display: flex; justify-content: space-between; gap: 8px;
-  font-family: var(--font-mono); font-size: 12px; padding: 5px 0;
-  border-bottom: 1px solid rgba(255,255,255,0.06);
-}
+.dc-card { background: var(--panel); border: 1px solid var(--border-light); border-radius: 12px; padding: 15px; margin-bottom: 16px; }
+.dc-kv { display: flex; justify-content: space-between; gap: 8px; font-family: var(--font-mono); font-size: 12px; padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
 .dc-kv:last-child { border-bottom: none; }
-
 .alert-banner {
   background: var(--warn-bg); border: 1px solid rgba(245,166,35,0.45);
-  color: #ffd584; border-radius: 10px; padding: 10px 14px;
-  margin-bottom: 14px; font-size: 12px; display: none;
+  color: #ffd584; border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 12px; display: none;
 }
-
 .trend-table-wrap { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow-x: auto; }
 .trend-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 12.5px; }
-.trend-table th { background: var(--card); color: var(--mute); font-size: 11px; text-transform: uppercase; padding: 12px 14px; border-bottom: 1px solid var(--border); white-space: nowrap; }
-.trend-table td { padding: 11px 14px; border-bottom: 1px solid var(--border); font-family: var(--font-mono); white-space: nowrap; }
+.trend-table th { background: var(--card); color: var(--mute); font-size: 11px; text-transform: uppercase; padding: 11px 14px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.trend-table td { padding: 10px 14px; border-bottom: 1px solid var(--border); font-family: var(--font-mono); white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -148,7 +77,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
   </div>
   <div class="market-status">
     <span id="auth_badge" class="tag tag-warn" style="cursor:pointer;" onclick="setAccessKey()">🔑 Set Key</span>
-    <span class="tag tag-safe">DELTA CALENDAR SYNCED</span>
+    <span class="tag tag-safe">DELTA CALENDAR FINAL</span>
     <div class="status-dot"></div>
     <span id="market_clock">09:15:00 IST</span>
   </div>
@@ -174,96 +103,87 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px v
     </div>
   </div>
 
-  <div id="workspace_shell" class="workspace-shell">
-    <aside class="tab-sidebar-wrap">
-      <div class="tab-sidebar-head">
-        <span>🧭 Scanners &amp; Tools</span>
-        <button type="button" onclick="toggleTabLayout()" style="background:var(--card);border:1px solid var(--border-light);color:var(--ink);border-radius:6px;padding:2px 7px;font-size:10.5px;cursor:pointer;font-weight:700;" id="btn_layout_mode">⇄ Top Bar</button>
+  <div class="toolbar">
+    <div>
+      <h3 style="font-size:15.5px;font-weight:800;color:var(--warn);">🔄 Weekly ATM Sell + 2X Monthly Hedge (Delta Calendar)</h3>
+      <p style="font-size:12px;color:var(--mute);">
+        IST Timestamp • Margin Est. • 2-Bar Confirm + 20-EMA Filter Alerts • Auto-Hourly Log &amp; CSV Export
+      </p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <select id="dc_symbol_select" onchange="generateDeltaCalendar();loadDcHistory();">
+        <option value="NIFTY">NIFTY (Index)</option>
+        <option value="BANKNIFTY">BANKNIFTY (Index)</option>
+        <option value="SENSEX">SENSEX (Index)</option>
+        <option value="RELIANCE">RELIANCE (Stock Option)</option>
+        <option value="HDFCBANK">HDFCBANK (Stock Option)</option>
+        <option value="INFY">INFY (Stock Option)</option>
+        <option value="MARUTI">MARUTI (Stock Option)</option>
+      </select>
+      <input type="number" id="dc_vix_override" value="15.2" step="0.1" style="width:88px;" title="India VIX">
+      <button class="btn btn-success" onclick="generateDeltaCalendar()">⚡ Generate Trade</button>
+      <button class="btn btn-outline" onclick="generateAllDeltaCalendar()">🌐 Scan All 4</button>
+      <button class="btn btn-outline" id="btn_dc_tg" onclick="checkDeltaTelegramAlerts(false)">📲 Check TG Alerts</button>
+    </div>
+  </div>
+
+  <div id="dc_alert_banner" class="alert-banner"></div>
+  <div id="dc_cards_grid" class="dc-grid-3"></div>
+
+  <div class="dc-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+      <div>
+        <b style="font-size:14px;">📒 Day-Wise &amp; Hourly Delta Calendar Monitor</b>
+        <div style="font-size:11.5px;color:var(--mute);">मैनुअल स्नैपशॉट सेव करें, Auto-Hourly लॉग देखें और CSV डाउनलोड करें</div>
       </div>
-      <div class="tab-bar">
-        <button class="tab-btn active" id="cat_btn_options" onclick="switchCategory('options')">🛡️ 1. Option Selling</button>
-        <button class="tab-btn" id="cat_btn_intraday" onclick="switchCategory('intraday')">⚡ 2. Intraday &amp; Flow</button>
-        <button class="tab-btn" id="cat_btn_swing" onclick="switchCategory('swing')">📉 3. Swing &amp; Mean Rev</button>
-        <button class="tab-btn" id="cat_btn_journal" onclick="switchCategory('journal')">📒 4. Trade Log &amp; Backtest</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <input type="number" id="dc_short_pnl" placeholder="Short P&L ₹" step="100" style="width:120px;">
+        <input type="number" id="dc_hedge_pnl" placeholder="2X Hedge P&L ₹" step="100" style="width:130px;">
+        <select id="dc_gran">
+          <option value="HOURLY">Hourly Snapshot</option>
+          <option value="DAILY">Day-End Record</option>
+        </select>
+        <button class="btn btn-success" onclick="recordDcSnapshot()">💾 Save Snapshot</button>
+        <button class="btn btn-outline" onclick="loadDcHistory()">📊 Load Log</button>
+        <button class="btn btn-outline" onclick="exportDcCsv('DAILY')">📥 Daily CSV</button>
+        <button class="btn btn-outline" onclick="exportDcCsv('HOURLY')">📥 Hourly CSV</button>
       </div>
-      <div id="cat_subtools_list" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:5px;"></div>
-    </aside>
+    </div>
+    <div id="dc_hist_summary" style="font-family:var(--font-mono);font-size:12px;color:var(--ok);margin-bottom:8px;"></div>
+    <div class="trend-table-wrap">
+      <table class="trend-table">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Checks</th>
+            <th>Short P&amp;L</th>
+            <th>2X Hedge P&amp;L</th>
+            <th>Day Net P&amp;L</th>
+            <th>Adjustments / Filters</th>
+          </tr>
+        </thead>
+        <tbody id="dc_daily_body"></tbody>
+      </table>
+    </div>
+  </div>
 
-    <main class="tab-content-area">
-      <div id="view_delta_cal">
-        <div class="toolbar" style="justify-content:space-between;align-items:center;">
-          <div>
-            <h3 style="font-size:15.5px;font-weight:800;color:var(--warn);">🔄 Weekly ATM Sell + 2X Monthly Hedge (Delta Calendar)</h3>
-            <p style="font-size:12px;color:var(--mute);">
-              IST Timestamp + Margin Estimate + Telegram Adjustment Alerts (Short &lt;0.15Δ | Long ≥1.70Δ)
-            </p>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-            <select id="dc_symbol_select" style="width:auto;min-width:170px;">
-              <option value="NIFTY">NIFTY (Index)</option>
-              <option value="BANKNIFTY">BANKNIFTY (Index)</option>
-              <option value="SENSEX">SENSEX (Index)</option>
-              <option value="RELIANCE">RELIANCE (Stock Option)</option>
-              <option value="HDFCBANK">HDFCBANK (Stock Option)</option>
-              <option value="INFY">INFY (Stock Option)</option>
-              <option value="MARUTI">MARUTI (Stock Option)</option>
-            </select>
-            <input type="number" id="dc_vix_override" value="15.2" step="0.1" style="width:92px;" title="India VIX">
-            <button class="btn btn-success" id="btn_dc_gen" onclick="generateDeltaCalendar()">⚡ Generate Trade</button>
-            <button class="btn btn-outline" onclick="generateAllDeltaCalendar()">🌐 Scan All 4</button>
-            <button class="btn btn-outline" id="btn_dc_tg" onclick="checkDeltaTelegramAlerts(false)">📲 Check TG Alerts</button>
-          </div>
-        </div>
-
-        <div id="dc_alert_banner" class="alert-banner"></div>
-
-        <details class="tab-guide-box" open>
-          <summary style="font-weight:800;cursor:pointer;">📘 Delta Calendar Rules &amp; Adjustment Triggers</summary>
-          <div class="tab-guide-grid">
-            <div class="tab-guide-item">
-              <b>Short Legs (Weekly / Curr Month)</b>
-              <span>Sell 1 lot ATM CE (~0.50Δ) + 1 lot ATM PE (~0.50Δ). Exit &amp; shift to ~0.30Δ if delta &lt; 0.15 or on reversal touch.</span>
-            </div>
-            <div class="tab-guide-item">
-              <b>Long Hedges (2X Next Monthly)</b>
-              <span>Buy 2 lots CE + 2 lots PE near ATM with balanced premiums. Exit &amp; re-enter at ~1.00 combined delta if side delta ≥ 1.70.</span>
-            </div>
-            <div class="tab-guide-item">
-              <b>Margin &amp; Telegram Guard</b>
-              <span>Shows estimated SPAN + 2X hedge debit; checks adjustment triggers via <code>/api/delta-calendar/check-alerts</code>.</span>
-            </div>
-          </div>
-        </details>
-
-        <div id="dc_cards_grid" class="dc-grid-3"></div>
-
-        <div class="trend-table-wrap">
-          <table class="trend-table">
-            <thead>
-              <tr>
-                <th>Instrument</th>
-                <th>Timestamp (IST)</th>
-                <th>Spot</th>
-                <th>VIX</th>
-                <th>Short 1X (0.50Δ)</th>
-                <th>Long 2X Hedge</th>
-                <th>Lot</th>
-                <th>Est. Total Margin</th>
-                <th>Adjustments</th>
-              </tr>
-            </thead>
-            <tbody id="dc_table_body"></tbody>
-          </table>
-        </div>
-      </div>
-
-      <div id="view_legacy_info" style="display:none;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:18px;">
-        <h3 style="font-size:15px;font-weight:800;margin-bottom:6px;">ℹ️ Selected Tool Tab: <span id="active_tab_label" style="color:var(--ok);"></span></h3>
-        <p style="font-size:12.5px;color:var(--mute);">
-          Delta Calendar backend (<code>scanner.py</code>) के साथ यह टैब भी तैयार है। वापस Delta Calendar देखने के लिए <b>1. Option Selling → 🔄 Delta Calendar (2X Hedge)</b> पर क्लिक करें।
-        </p>
-      </div>
-    </main>
+  <div class="trend-table-wrap">
+    <table class="trend-table">
+      <thead>
+        <tr>
+          <th>Instrument</th>
+          <th>Timestamp (IST)</th>
+          <th>Spot</th>
+          <th>VIX</th>
+          <th>Short 1X (0.50Δ)</th>
+          <th>Long 2X Hedge</th>
+          <th>Lot</th>
+          <th>Est. Total Margin</th>
+          <th>Adjustments</th>
+        </tr>
+      </thead>
+      <tbody id="dc_table_body"></tbody>
+    </table>
   </div>
 </div>
 
@@ -272,40 +192,12 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmtINR = n => "₹" + Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 });
 let key = localStorage.getItem("key") || "";
-let activeCategory = "options";
-let activeTab = "delta_cal";
-
-const CATEGORY_TOOLS = {
-  options: [
-    { tab: "delta_cal", label: "🔄 Delta Calendar (2X Hedge)" },
-    { tab: "scanner",   label: "Option Chain & Iron Condor" },
-    { tab: "top20",     label: "Nifty 50 Strangle & Buy" }
-  ],
-  intraday: [
-    { tab: "inst_orb",  label: "5m ORB & Money Flow" },
-    { tab: "signals",   label: "Intraday (VWAP + ADX)" },
-    { tab: "orderflow", label: "Live Market Depth Flow" }
-  ],
-  swing: [
-    { tab: "vcp_flow", label: "🔥 VCP & Order-Flow Hub" },
-    { tab: "meanrev",  label: "Mean Reversion (BB + MFI)" }
-  ],
-  journal: [
-    { tab: "tradelog", label: "Trade Log & Strategy P&L" },
-    { tab: "backtest", label: "Option P&L Backtester" }
-  ]
-};
 
 function updateAuthBadge() {
   const b = $("auth_badge");
   if (!b) return;
-  if (key) {
-    b.className = "tag tag-safe";
-    b.textContent = "🔓 Key Set";
-  } else {
-    b.className = "tag tag-warn";
-    b.textContent = "🔑 Set Key";
-  }
+  b.className = key ? "tag tag-safe" : "tag tag-warn";
+  b.textContent = key ? "🔓 Key Set" : "🔑 Set Key";
 }
 
 function setAccessKey() {
@@ -316,110 +208,68 @@ function setAccessKey() {
     else localStorage.removeItem("key");
     updateAuthBadge();
     generateDeltaCalendar();
+    loadDcHistory();
   }
-}
-
-function istNowString() {
-  return new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour12: false }) + " IST";
-}
-
-function toggleTabLayout() {
-  const shell = $("workspace_shell");
-  const btn = $("btn_layout_mode");
-  const isHoriz = shell.classList.toggle("horizontal-mode");
-  if (btn) btn.textContent = isHoriz ? "⇅ Sidebar" : "⇄ Top Bar";
-}
-
-function renderSubtools(cat, tab) {
-  const el = $("cat_subtools_list");
-  if (!el) return;
-  const list = CATEGORY_TOOLS[cat] || CATEGORY_TOOLS.options;
-  el.innerHTML = list.map(x => {
-    const active = x.tab === tab;
-    return `<button type="button" onclick="switchTab('${x.tab}')" style="width:100%;text-align:left;padding:7px 10px;border-radius:7px;font-size:11.5px;font-weight:700;cursor:pointer;border:1px solid ${active ? "var(--ok)" : "var(--border)"};background:${active ? "rgba(14,203,129,0.14)" : "var(--bg)"};color:${active ? "var(--ok)" : "var(--mute)"};">${active ? "▸ " : "• "}${x.label}</button>`;
-  }).join("");
-}
-
-function switchCategory(cat) {
-  activeCategory = cat;
-  ["options", "intraday", "swing", "journal"].forEach(c => {
-    const btn = $("cat_btn_" + c);
-    if (btn) btn.classList.toggle("active", c === cat);
-  });
-  const firstTab = (CATEGORY_TOOLS[cat] || CATEGORY_TOOLS.options)[0].tab;
-  renderSubtools(cat, firstTab);
-  switchTab(firstTab);
-}
-
-function switchTab(t) {
-  activeTab = t;
-  $("view_delta_cal").style.display = t === "delta_cal" ? "block" : "none";
-  $("view_legacy_info").style.display = t === "delta_cal" ? "none" : "block";
-  if ($("active_tab_label")) $("active_tab_label").textContent = t;
-  if (t === "delta_cal") generateDeltaCalendar();
 }
 
 function showDeltaAlertBanner(alertInfo) {
   const el = $("dc_alert_banner");
-  if (!el) return;
-  const trigs = (alertInfo && alertInfo.triggered) || [];
-  if (!trigs.length) {
+  if (!el || !alertInfo) return;
+  const parts = [];
+  if ((alertInfo.triggered || []).length) {
+    const sentTxt = alertInfo.sent ? "Telegram पर अलर्ट भेज दिया गया।" : (alertInfo.reason === "cooldown_active" ? "30m Cooldown सक्रिय।" : "Trigger मिला (Telegram config जाँचें)।");
+    parts.push(`<b>⚠️ Confirmed Triggers:</b> ${sentTxt}<br>` + alertInfo.triggered.map(t => esc(t.replace(/\*/g, ""))).join("<br>"));
+  }
+  if ((alertInfo.pending_confirmation || []).length) {
+    parts.push(`<b>⏳ Pending 2-Bar Confirm:</b> ${esc(alertInfo.pending_confirmation.join(" | "))}`);
+  }
+  if ((alertInfo.filtered_by_ema20 || []).length) {
+    parts.push(`<b>🛡️ Filtered by 20-EMA:</b> ${esc(alertInfo.filtered_by_ema20.join(" | "))}`);
+  }
+  if (!parts.length) {
     el.style.display = "none";
-    el.textContent = "";
+    el.innerHTML = "";
     return;
   }
-  const sentTxt = alertInfo.sent ? "Telegram पर अलर्ट भेज दिया गया है।" : (alertInfo.reason === "cooldown_active" ? "Cooldown सक्रिय (30m) — डुप्लिकेट अलर्ट रोका गया।" : "Trigger मिला (Telegram config जाँचें)।");
   el.style.display = "block";
-  el.innerHTML = `<b>⚠️ Adjustment Trigger Detected:</b> ${sentTxt}<br>` + trigs.map(t => esc(t.replace(/\*/g, ""))).join("<br>");
+  el.innerHTML = parts.join("<br><br>");
 }
 
 function normalizeSetup(raw, symbol, vix) {
   const s = raw || {};
-  const shortLegs = s.short_legs || {};
-  const longLegs = s.long_legs || {};
+  const sl = s.short_legs || {};
+  const ll = s.long_legs || {};
   const me = s.margin_estimate || {};
   const adj = s.adjustments || {};
   const sym = s.symbol || symbol.toUpperCase();
   const isStock = !["NIFTY", "BANKNIFTY", "SENSEX"].includes(sym);
   const metaMap = {
-    NIFTY:     { spot: 24500, step: 100, lot: 75,  baseM: 165000 },
-    BANKNIFTY: { spot: 52000, step: 300, lot: 30,  baseM: 195000 },
-    SENSEX:    { spot: 81200, step: 400, lot: 25,  baseM: 210000 },
-    RELIANCE:  { spot: 1325,  step: 20,  lot: 500, baseM: 185000 },
-    HDFCBANK:  { spot: 1740,  step: 20,  lot: 550, baseM: 205000 },
-    INFY:      { spot: 1890,  step: 20,  lot: 400, baseM: 170000 },
-    MARUTI:    { spot: 11650, step: 100, lot: 50,  baseM: 160000 }
+    NIFTY: { spot: 24500, step: 100, lot: 75, baseM: 165000 },
+    BANKNIFTY: { spot: 52000, step: 300, lot: 30, baseM: 195000 },
+    SENSEX: { spot: 81200, step: 400, lot: 25, baseM: 210000 },
+    RELIANCE: { spot: 1325, step: 20, lot: 500, baseM: 185000 },
+    HDFCBANK: { spot: 1740, step: 20, lot: 550, baseM: 205000 },
+    INFY: { spot: 1890, step: 20, lot: 400, baseM: 170000 },
+    MARUTI: { spot: 11650, step: 100, lot: 50, baseM: 160000 }
   };
   const m = metaMap[sym] || { spot: 1500, step: 20, lot: 250, baseM: 175000 };
   const spot = Number(s.spot || m.spot);
   const atm = Math.round(spot / m.step) * m.step;
   const vixVal = Number(s.vix || vix || 15.2);
-  const creditPts = Number(shortLegs.total_credit_pts || (spot * (isStock ? 0.018 : 0.009) * (vixVal / 15)).toFixed(2));
-  const debitPts = Number(longLegs.total_debit_pts || (spot * (isStock ? 0.072 : 0.036) * (vixVal / 15)).toFixed(2));
+  const creditPts = Number(sl.total_credit_pts || (spot * (isStock ? 0.018 : 0.009) * (vixVal / 15)).toFixed(2));
+  const debitPts = Number(ll.total_debit_pts || (spot * (isStock ? 0.072 : 0.036) * (vixVal / 15)).toFixed(2));
   const lotSize = Number(me.lot_size || m.lot);
   const shortMargin = Number(me.short_margin_est_inr || Math.round(m.baseM * 0.72));
   const hedgeDebitInr = Number(me.long_hedge_debit_inr || Math.round(debitPts * lotSize));
   const totalMargin = Number(me.total_margin_est_inr || Math.max(hedgeDebitInr, Math.round(shortMargin + hedgeDebitInr - (creditPts * lotSize * 0.5))));
-
-  let vixBadge = '<span class="tag tag-safe">FAVORABLE</span>';
-  if (vixVal >= 21) vixBadge = '<span class="tag tag-hot">HIGH RISK</span>';
-  else if (vixVal >= 17) vixBadge = '<span class="tag tag-warn">MODERATE</span>';
-
+  const vixBadge = vixVal >= 21 ? '<span class="tag tag-hot">HIGH RISK</span>' : (vixVal >= 17 ? '<span class="tag tag-warn">MODERATE</span>' : '<span class="tag tag-safe">FAVORABLE</span>');
   return {
     symbol: sym,
-    timestamp: s.generated_at_ist || istNowString(),
-    spot,
-    vix: vixVal,
-    vixBadge,
-    shortPe: `${shortLegs.pe_strike || atm} PE`,
-    shortCe: `${shortLegs.ce_strike || atm} CE`,
-    creditPts,
-    longStrike: `${longLegs.strike || atm} ATM`,
-    debitPts,
-    lotSize,
-    shortMargin,
-    hedgeDebitInr,
-    totalMargin,
+    timestamp: s.generated_at_ist || (new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour12: false }) + " IST"),
+    spot, vix: vixVal, vixBadge,
+    shortPe: `${sl.pe_strike || atm} PE`, shortCe: `${sl.ce_strike || atm} CE`, creditPts,
+    longStrike: `${ll.strike || atm} ATM`, debitPts,
+    lotSize, shortMargin, hedgeDebitInr, totalMargin,
     shiftTxt: `Short <0.15Δ→${adj.next_short_pe_shift || atm - m.step * 2}/${adj.next_short_ce_shift || atm + m.step * 2} | Long ≥1.70Δ→1.00Δ`
   };
 }
@@ -429,9 +279,7 @@ async function generateDeltaCalendar() {
   const vix = parseFloat($("dc_vix_override").value) || 15.2;
   let item = normalizeSetup(null, sym, vix);
   try {
-    const r = await fetch(`/api/delta-calendar-setup?symbol=${encodeURIComponent(sym)}&vix=${encodeURIComponent(vix)}`, {
-      headers: { "x-key": key }
-    });
+    const r = await fetch(`/api/delta-calendar-setup?symbol=${encodeURIComponent(sym)}&vix=${encodeURIComponent(vix)}`, { headers: { "x-key": key } });
     if (r.ok) {
       const d = await r.json();
       item = normalizeSetup(d.setup, sym, vix);
@@ -445,9 +293,7 @@ async function generateAllDeltaCalendar() {
   const vix = parseFloat($("dc_vix_override").value) || 15.2;
   const syms = ["NIFTY", "BANKNIFTY", "SENSEX", "RELIANCE"];
   try {
-    const r = await fetch(`/api/delta-calendar-batch?symbols=${syms.join(",")}&vix=${encodeURIComponent(vix)}`, {
-      headers: { "x-key": key }
-    });
+    const r = await fetch(`/api/delta-calendar-batch?symbols=${syms.join(",")}&vix=${encodeURIComponent(vix)}`, { headers: { "x-key": key } });
     if (r.ok) {
       const d = await r.json();
       if (Array.isArray(d.setups) && d.setups.length) {
@@ -463,25 +309,84 @@ async function checkDeltaTelegramAlerts(force = false) {
   const sym = $("dc_symbol_select").value;
   const vix = parseFloat($("dc_vix_override").value) || 15.2;
   const btn = $("btn_dc_tg");
-  if (btn) { btn.disabled = true; btn.textContent = "⏳ Checking..."; }
+  btn.disabled = true; btn.textContent = "⏳ Checking...";
   try {
     const r = await fetch("/api/delta-calendar/check-alerts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-key": key },
+      method: "POST", headers: { "Content-Type": "application/json", "x-key": key },
       body: JSON.stringify({ symbol: sym, vix, force })
     });
     const d = await r.json();
-    if (r.ok && d.alert_result) {
-      showDeltaAlertBanner(d.alert_result);
-      const cnt = (d.alert_result.triggered || []).length;
-      alert(cnt ? `Triggers: ${cnt} | Telegram Sent: ${d.alert_result.sent}` : "कोई delta adjustment trigger नहीं मिला।");
-    } else {
-      alert(d.detail || "Alert check failed.");
-    }
+    if (r.ok && d.alert_result) showDeltaAlertBanner(d.alert_result);
+    else alert(d.detail || "Alert check failed.");
   } catch (e) {
     alert("Error: " + e.message);
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "📲 Check TG Alerts"; }
+    btn.disabled = false; btn.textContent = "📲 Check TG Alerts";
+  }
+}
+
+async function recordDcSnapshot() {
+  const sym = $("dc_symbol_select").value;
+  const vix = parseFloat($("dc_vix_override").value) || 15.2;
+  const short_pnl = parseFloat($("dc_short_pnl").value) || 0;
+  const hedge_pnl = parseFloat($("dc_hedge_pnl").value) || 0;
+  const granularity = $("dc_gran").value;
+  const r = await fetch("/api/delta-calendar/record", {
+    method: "POST", headers: { "Content-Type": "application/json", "x-key": key },
+    body: JSON.stringify({ symbol: sym, vix, short_pnl, hedge_pnl, granularity })
+  });
+  const d = await r.json();
+  if (r.ok) {
+    showDeltaAlertBanner(d.alert_info);
+    loadDcHistory();
+  } else {
+    alert(d.detail || "Record failed");
+  }
+}
+
+async function loadDcHistory() {
+  const sym = $("dc_symbol_select").value;
+  try {
+    const r = await fetch(`/api/delta-calendar/history?symbol=${encodeURIComponent(sym)}&days=30`, { headers: { "x-key": key } });
+    if (!r.ok) return;
+    const d = await r.json();
+    $("dc_hist_summary").textContent = `${d.symbol} — Total Recorded P&L: ₹${Number(d.total_recorded_pnl || 0).toLocaleString("en-IN")}`;
+    $("dc_daily_body").innerHTML = (d.daily_summary || []).map(x => `
+      <tr>
+        <td>${esc(x.date)}</td>
+        <td>${x.checks}</td>
+        <td style="color:${x.short_pnl >= 0 ? "var(--ok)" : "var(--danger)"};">₹${x.short_pnl}</td>
+        <td style="color:${x.hedge_pnl >= 0 ? "var(--ok)" : "var(--danger)"};">₹${x.hedge_pnl}</td>
+        <td style="font-weight:800;color:${x.net_pnl >= 0 ? "var(--ok)" : "var(--danger)"};">₹${x.net_pnl}</td>
+        <td style="font-family:var(--font-sans);font-size:11.5px;color:var(--warn);">${esc((x.alerts || []).slice(-1)[0] || "No trigger")}</td>
+      </tr>
+    `).join("") || `<tr><td colspan="6" style="text-align:center;color:var(--mute);">अभी कोई रिकॉर्ड नहीं है।</td></tr>`;
+  } catch (e) {}
+}
+
+async function exportDcCsv(mode = "DAILY") {
+  const sym = $("dc_symbol_select").value;
+  const url = `/api/delta-calendar/export-csv?symbol=${encodeURIComponent(sym)}&days=30&mode=${encodeURIComponent(mode)}`;
+  try {
+    const r = await fetch(url, { headers: { "x-key": key } });
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      alert(err.detail || "CSV export failed");
+      return;
+    }
+    const blob = await r.blob();
+    const dlUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const cd = r.headers.get("content-disposition") || "";
+    const match = cd.match(/filename="([^"]+)"/);
+    a.href = dlUrl;
+    a.download = match ? match[1] : `delta_calendar_${sym}_${mode.toLowerCase()}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(dlUrl);
+  } catch (e) {
+    alert("CSV download error: " + e.message);
   }
 }
 
@@ -493,9 +398,8 @@ function renderDeltaCalendar(list) {
     $("kpi_dc_short_m").textContent = fmtINR(first.shortMargin);
     $("kpi_dc_hedge_d").textContent = fmtINR(first.hedgeDebitInr);
   }
-
   $("dc_cards_grid").innerHTML = list.map(x => `
-    <div class="dc-card">
+    <div class="dc-card" style="margin-bottom:0;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
         <b style="font-size:15px;font-family:var(--font-mono);">${esc(x.symbol)}</b>
         ${x.vixBadge}
@@ -509,7 +413,6 @@ function renderDeltaCalendar(list) {
       <div class="dc-kv"><span>Total Margin Est.</span><b style="color:var(--warn);">${fmtINR(x.totalMargin)}</b></div>
     </div>
   `).join("");
-
   $("dc_table_body").innerHTML = list.map(x => `
     <tr>
       <td style="font-weight:800;">${esc(x.symbol)}</td>
@@ -530,8 +433,8 @@ setInterval(() => {
 }, 1000);
 
 updateAuthBadge();
-renderSubtools("options", "delta_cal");
 generateDeltaCalendar();
+loadDcHistory();
 </script>
 </body>
 </html>
